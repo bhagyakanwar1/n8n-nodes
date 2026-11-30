@@ -2,9 +2,23 @@
 [![CI](https://github.com/exasol/n8n-nodes/actions/workflows/ci.yml/badge.svg)](https://github.com/exasol/n8n-nodes/actions/workflows/ci.yml)
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=com.exasol%3An8n-nodes&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=com.exasol%3An8n-nodes)
 
+## Table of Contents
+
+- [Features](#features)
+- [Installation](#installation)
+- [Compatibility](#compatibility)
+- [Local Development Quick Start](#local-development-quick-start)
+- [Credentials](#credentials)
+- [Operations](#operations)
+- [Example Workflows](#example-workflows)
+- [Resources](#resources)
+- [Version History](#version-history)
+- [License](#license)
+
 An n8n community node for interacting with Exasol databases.
  
-## Features: 
+## Features
+
 - Execute custom SQL queries
 - Insert, update, delete, and upsert records
 - Select rows without writing SQL
