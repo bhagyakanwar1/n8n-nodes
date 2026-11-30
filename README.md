@@ -4,14 +4,25 @@
 
 An n8n community node for interacting with Exasol databases.
  
-Features:
- 
+## Features: 
 - Execute custom SQL queries
 - Insert, update, delete, and upsert records
 - Select rows without writing SQL
 - Explore schemas, tables, and metadata
 - Use Exasol as a tool in n8n AI Agents
 - Support for parameterized queries
+
+## Installation
+
+Follow the [n8n community node installation guide](https://docs.n8n.io/integrations/community-nodes/installation/) to install this package in your n8n instance.
+
+Package name: 
+`n8n-nodes-exasol`
+
+For additional installation and management options, see:
+
+- https://docs.n8n.io/integrations/community-nodes/
+- https://docs.n8n.io/integrations/community-nodes/installation-and-management/
 
 ## Compatibility
 
@@ -20,12 +31,11 @@ Features:
 - Depends on `@exasol/exasol-driver-ts` `^0.4.1`.
   
 ## Local Development Quick Start
-To test locally, link the package into an n8n installation:
+Use this section if you want to build, test, or contribute to the project locally.
 
 ### Prerequisites
 - Node.js
 - npm
-- n8n
 - Access to an Exasol database
 
 #### Step 1: Clone the repository
@@ -33,14 +43,9 @@ To test locally, link the package into an n8n installation:
 git clone https://github.com/exasol/n8n-nodes.git
 cd n8n-nodes
 ```
-#### Step 2: Community Node Installation
-This node can be installed using any supported [n8n community-node installation](https://docs.n8n.io/integrations/community-nodes/installation/) method.
-
-Package name: n8n-nodes-exasol (npm package; the GitHub repository is [exasol/n8n-nodes](https://github.com/exasol/n8n-nodes)).
-
-To install locally:
+#### Step 2: Install n8n
 ```bash
-npm install n8n -g
+npm install -g n8n
 n8n --version
 ```
 
@@ -57,14 +62,23 @@ npm install
 See the [Developer Guide](doc/developer-guide.md) for the full contributor workflow, including running the test suites and testing against a local Docker database.
 
 #### Step 5: Link the node
+From the repository root: 
   ``` bash
   npm link
-  npm link n8n-nodes-exasol
 ```
+
+Then switch to your n8n installation directory and run:
+ ``` bash
+cd <your-n8n-directory>
+npm link n8n-nodes-exasol
+```
+The second command must be executed from your n8n installation directory (or `~/.n8n/custom`), not from the cloned repository.
+
 #### Step 6: Start n8n
   ``` bash
   n8n start
 ```
+
 Open the n8n editor:
 ```text
 http://localhost:5678
@@ -119,7 +133,7 @@ See the [User Guide](doc/user-guide.md) for each operation's fields and behavior
 | Demo 4 | Schema data dictionary |
 | Demo 5 | AI Data Analyst Agent |
 
-Importable demo workflows covering all operations — including using the node as an AI Agent
+Importable demo workflows covering all operations, including using the node as an AI Agent
 tool — live in [examples/](examples/README.md).
 
 ## Resources
