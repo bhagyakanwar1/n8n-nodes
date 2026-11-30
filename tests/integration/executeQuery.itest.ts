@@ -359,4 +359,46 @@ describe('Execute Query operation', () => {
 		).getRows();
 		expect(Number(rowsAfterDelete[0].N)).toBe(0);
 	});
+
+	// ── Result sets larger than one fetch ───────────────────────────────────────
+	// Exasol sends at most 1000 rows with the execute response; the driver fetches the rest. Since
+	// driver 0.9.0 this also applies to prepared statements (bound parameters), which previously
+	// returned only the first 1000 rows. The Result Row Limit must cut off both paths.
+
+	describe.each([
+		[
+			'raw (no parameters)',
+			'SELECT N FROM VALUES BETWEEN 1 AND 5000 AS V(N) ORDER BY N',
+			undefined,
+		],
+		[
+			'prepared (bound parameters)',
+			'SELECT N FROM VALUES BETWEEN 1 AND 5000 AS V(N) WHERE N > ? ORDER BY N',
+			{ values: [{ value: 0 }] },
+		],
+	])('large result, %s path', (_label, query, parameters) => {
+		it('returns all 5000 rows with Result Row Limit 0', async () => {
+			const ctx = buildExecuteFunctions({
+				container: fixture.container,
+				params: { query, parameters },
+				credentials: { resultSetMaxRows: 0 },
+			});
+			const [items] = await new Exasol().execute.call(ctx);
+
+			expect(items).toHaveLength(5000);
+			expect(Number(items[4999].json.N)).toBe(5000);
+		});
+
+		it('stops at a Result Row Limit above one fetch', async () => {
+			const ctx = buildExecuteFunctions({
+				container: fixture.container,
+				params: { query, parameters },
+				credentials: { resultSetMaxRows: 1500 },
+			});
+			const [items] = await new Exasol().execute.call(ctx);
+
+			expect(items).toHaveLength(1500);
+			expect(Number(items[1499].json.N)).toBe(1500);
+		});
+	});
 });

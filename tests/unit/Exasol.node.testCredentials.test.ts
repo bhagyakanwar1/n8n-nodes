@@ -102,6 +102,7 @@ describe('testExasolCredentials()', () => {
 		expect(MockedExasolDriver).toHaveBeenCalledWith(
 			expect.any(Function),
 			expect.objectContaining({ schema: undefined }),
+			expect.any(Object),
 		);
 	});
 
@@ -118,6 +119,7 @@ describe('testExasolCredentials()', () => {
 		expect(MockedExasolDriver).toHaveBeenCalledWith(
 			expect.any(Function),
 			expect.objectContaining({ resultSetMaxRows: undefined }),
+			expect.any(Object),
 		);
 	});
 
@@ -134,6 +136,7 @@ describe('testExasolCredentials()', () => {
 		expect(MockedExasolDriver).toHaveBeenCalledWith(
 			expect.any(Function),
 			expect.objectContaining({ resultSetMaxRows: 5000 }),
+			expect.any(Object),
 		);
 	});
 });

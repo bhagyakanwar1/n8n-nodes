@@ -8,11 +8,17 @@ import type {
 	INodePropertyOptions,
 	INodeType,
 	INodeTypeDescription,
+	Logger,
 } from 'n8n-workflow';
 import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 
 import { ExasolDriver } from '@exasol/exasol-driver-ts';
-import type { ExaWebsocket } from '@exasol/exasol-driver-ts';
+import type {
+	ExaWebsocket,
+	ILogger,
+	WebsocketFactory,
+	WebsocketOptions,
+} from '@exasol/exasol-driver-ts';
 import WebSocket from 'ws';
 
 import {
@@ -35,6 +41,8 @@ import {
 import { runRows, type QueryRow } from './operations/shared/statementRunner';
 
 // Shape of the ExasolApi credential fields (mirrors ExasolApi.credentials.ts properties).
+// validateServerCertificate and connectTimeout were added after the first release: credentials
+// saved before that don't contain them, so both are optional and undefined means "driver default".
 interface ExasolCredentials {
 	host: string;
 	port: number;
@@ -42,33 +50,167 @@ interface ExasolCredentials {
 	password: string;
 	schema: string;
 	resultSetMaxRows: number;
+	validateServerCertificate?: boolean;
+	/** In seconds; 0 disables the timeout. */
+	connectTimeout?: number;
 }
 
-// ws.WebSocket.readyState includes 0 (CONNECTING) which ExaWebsocket does not define,
-// so the types don't align structurally. The cast through unknown is intentional.
-//
-// NODE_TLS_REJECT_UNAUTHORIZED=0 is the conventional signal to disable certificate
-// validation (e.g. when connecting to a server with a self-signed cert). ws bypasses
-// Node.js's https.request option-processing and calls tls.connect() directly, so
-// the env var has no automatic effect — we must read it explicitly and forward it.
-function createWebsocketFactory() {
-	const rejectUnauthorized = process.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0';
-	return (url: string): ExaWebsocket =>
-		new WebSocket(url, { rejectUnauthorized }) as unknown as ExaWebsocket;
+/**
+ * Creates the WebSocket factory the driver uses to open a connection to each host.
+ *
+ * The driver decides per host whether the TLS certificate must be validated (default), is checked
+ * against a fingerprint from the connection string, or is not checked at all, and passes the
+ * result as options.rejectUnauthorized. ws calls tls.connect() directly, so the option has to be
+ * forwarded explicitly — otherwise fingerprints and disabled validation would have no effect.
+ *
+ * The factory must declare the options parameter as a plain optional parameter (no default
+ * value, no rest parameter): the driver checks the function's length and warns about factories
+ * that don't accept options.
+ *
+ * ws.WebSocket.readyState includes 0 (CONNECTING) which ExaWebsocket does not define, so the types
+ * don't align structurally. The cast through unknown is intentional.
+ */
+function createWebsocketFactory(): WebsocketFactory {
+	return (url: string, options?: WebsocketOptions): ExaWebsocket =>
+		new WebSocket(url, {
+			rejectUnauthorized: options?.rejectUnauthorized ?? true,
+		}) as unknown as ExaWebsocket;
 }
 
-// Shared by both execute() and testExasolCredentials() to keep driver configuration in one place.
-function buildDriver(creds: ExasolCredentials): ExasolDriver {
-	return new ExasolDriver(createWebsocketFactory(), {
-		host: creds.host,
-		port: creds.port,
-		user: creds.user,
-		password: creds.password,
-		schema: creds.schema || undefined, // empty string must not be passed to the driver
-		// 0 means "no limit" at the node/credential layer; the driver itself treats
-		// resultSetMaxRows: 0 as "fetch zero rows", so 0 must never be passed through literally.
-		resultSetMaxRows: creds.resultSetMaxRows || undefined,
-	});
+/**
+ * Formats one argument of a driver log call. Errors, and error-like objects such as the
+ * ErrorEvent the driver logs on socket errors, are reduced to their message; String() would
+ * turn those objects into "[object Object]". Node reports a refused connection with an empty
+ * message, so the error code and the wrapped error (ErrorEvent.error) are tried next.
+ */
+function formatLogPart(part: unknown): string {
+	if (typeof part !== 'object' || part === null) return String(part);
+	const { message, code, error } = part as { message?: unknown; code?: unknown; error?: unknown };
+	if (typeof message === 'string' && message) return message;
+	if (typeof code === 'string' && code) return code;
+	if (error !== undefined && error !== part) return formatLogPart(error);
+	if (part instanceof Error) return part.name;
+	try {
+		return JSON.stringify(part);
+	} catch {
+		return String(part);
+	}
+}
+
+/**
+ * Joins the arguments of a driver log call into one message, since n8n's logger takes a single
+ * string while the driver logs console-style (...data).
+ */
+function formatLogMessage(data: unknown[]): string {
+	return data.map(formatLogPart).join(' ');
+}
+
+/**
+ * Start of the warning the driver logs on every connection that skips certificate validation.
+ * Matched by text because the driver offers no other way to tell it apart; if a later driver
+ * version rewords it, the warning is simply logged on every connection again.
+ */
+const VALIDATION_DISABLED_WARNING = '[SQLClient] Server certificate validation is disabled';
+
+/**
+ * Whether the validation-disabled warning was already logged for a connection whose validation
+ * is off because of NODE_TLS_REJECT_UNAUTHORIZED=0. Module-level, so it lasts for the n8n process.
+ */
+let envVarValidationWarningLogged = false;
+
+/**
+ * Adapts n8n's logger (available as this.logger in every n8n function context) to the driver's
+ * ILogger interface. Only warnings and errors are forwarded, both as n8n warnings: the driver
+ * logs errors that the node recovers from, e.g. an unreachable host before it fails over to the
+ * next one, and errors that do fail the execution reach n8n as exceptions anyway. Lower levels
+ * are dropped: they are noisy and may include statement text.
+ *
+ * Validation disabled by NODE_TLS_REJECT_UNAUTHORIZED=0 is a process-wide setting, not a choice
+ * made in the credential, so the driver's per-connection warning about it is logged only once
+ * per process rather than on every execution.
+ *
+ * @param logger - n8n's logger, or undefined when the context has none (e.g. in unit tests)
+ * @param validationDisabledByEnv - whether validation is off because of the environment variable
+ */
+function createDriverLogger(logger: Logger | undefined, validationDisabledByEnv: boolean): ILogger {
+	/** Discards a log call. */
+	const noop = () => {};
+	/** Forwards a warning or error to n8n's log as a warning. */
+	const warn = (...data: unknown[]) => {
+		const message = formatLogMessage(data);
+		if (validationDisabledByEnv && message.startsWith(VALIDATION_DISABLED_WARNING)) {
+			// Without a logger nothing is written, so the one warning must stay available.
+			if (envVarValidationWarningLogged || !logger) return;
+			envVarValidationWarningLogged = true;
+			logger.warn(
+				`${message} Disabled for all Exasol credentials without a fingerprint by ` +
+					'NODE_TLS_REJECT_UNAUTHORIZED=0 (logged once). Add the certificate fingerprint to ' +
+					'the Host field instead.',
+			);
+			return;
+		}
+		logger?.warn(message);
+	};
+	return { error: warn, warn, info: noop, log: noop, debug: noop, trace: noop };
+}
+
+/**
+ * Whether the driver should validate the server certificate for hosts without a fingerprint.
+ * NODE_TLS_REJECT_UNAUTHORIZED=0 is honored as a fallback: before the credential option existed,
+ * setting it on the n8n process was the only way to connect to a server with a self-signed
+ * certificate, and existing installations rely on it. Mapping it to the driver option (rather
+ * than forcing rejectUnauthorized in the factory) keeps fingerprint checks working and lets the
+ * driver log its warning. Read on each call, not at module load.
+ */
+function shouldValidateServerCertificate(creds: ExasolCredentials): boolean {
+	return (
+		creds.validateServerCertificate !== false && process.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0'
+	);
+}
+
+/**
+ * Whether certificate validation is off only because of NODE_TLS_REJECT_UNAUTHORIZED=0, i.e. the
+ * credential neither turns the option off nor uses "nocertcheck" in its connection string (the
+ * driver accepts it in any case, as fingerprint of any part). Choices made in the credential keep
+ * their warning on every connection; only the process-wide fallback is logged once.
+ */
+function isValidationDisabledOnlyByEnv(creds: ExasolCredentials): boolean {
+	return (
+		creds.validateServerCertificate !== false &&
+		!shouldValidateServerCertificate(creds) &&
+		!/\/nocertcheck(?=[:,]|$)/i.test(creds.host)
+	);
+}
+
+/**
+ * Maps the credential to a driver instance. Shared by execute(), the loadOptions methods and the
+ * credential test, so that driver configuration lives in one place.
+ *
+ * @param creds - the decrypted ExasolApi credential
+ * @param logger - n8n's logger, receives the driver's warnings and errors
+ */
+function buildDriver(creds: ExasolCredentials, logger: Logger | undefined): ExasolDriver {
+	return new ExasolDriver(
+		createWebsocketFactory(),
+		{
+			// An Exasol connection string (host ranges, host lists, fingerprints, ports) — parsed
+			// by the driver, which also reports invalid strings.
+			host: creds.host,
+			// Default for hosts in the connection string that don't specify their own port.
+			port: creds.port,
+			user: creds.user,
+			password: creds.password,
+			schema: creds.schema || undefined, // empty string must not be passed to the driver
+			// 0 means "no limit" both here and in the driver; || also maps a missing value to the
+			// driver default.
+			resultSetMaxRows: creds.resultSetMaxRows || undefined,
+			validateServerCertificate: shouldValidateServerCertificate(creds),
+			// Not ||: 0 disables the timeout and must be passed through. The driver takes ms.
+			connectTimeout:
+				typeof creds.connectTimeout === 'number' ? creds.connectTimeout * 1000 : undefined,
+		},
+		createDriverLogger(logger, isValidationDisabledOnlyByEnv(creds)),
+	);
 }
 
 // Shared by listTables and listTablesAndViews below, whose only difference is the query text:
@@ -88,7 +230,7 @@ async function fetchFirstColumnOptions(
 	params: unknown[],
 ): Promise<INodePropertyOptions[]> {
 	const credentials = await this.getCredentials('exasolApi');
-	const driver = buildDriver(credentials as unknown as ExasolCredentials);
+	const driver = buildDriver(credentials as unknown as ExasolCredentials, this.logger);
 	try {
 		await driver.connect();
 		let rows: QueryRow[];
@@ -229,7 +371,7 @@ export class Exasol implements INodeType {
 		loadOptions: {
 			async listSchemas(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
 				const credentials = await this.getCredentials('exasolApi');
-				const driver = buildDriver(credentials as unknown as ExasolCredentials);
+				const driver = buildDriver(credentials as unknown as ExasolCredentials, this.logger);
 				try {
 					await driver.connect();
 					const result = await driver.query(
@@ -288,7 +430,7 @@ export class Exasol implements INodeType {
 			): Promise<INodeCredentialTestResult> {
 				// credential.data can be undefined in the type signature but is always populated here.
 				const creds = credential.data as unknown as ExasolCredentials;
-				const driver = buildDriver(creds);
+				const driver = buildDriver(creds, this.logger);
 				try {
 					await driver.connect();
 					await driver.query('SELECT 1');
@@ -312,7 +454,7 @@ export class Exasol implements INodeType {
 		// be set via an expression and is therefore identical for all items; item 0 is safe.
 		const operation = this.getNodeParameter('operation', 0) as string;
 
-		const driver = buildDriver(credentials as unknown as ExasolCredentials);
+		const driver = buildDriver(credentials as unknown as ExasolCredentials, this.logger);
 
 		try {
 			// Connection failures are separated from per-item failures: a broken connection

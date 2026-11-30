@@ -89,14 +89,13 @@ export type QueryRow = Record<string, ExasolColumnValue>;
 /**
  * Runs one statement via prepare() + stmt.execute() when params are given, or
  * driver.query(..., 'raw') when there are none, and returns the driver's raw response for the
- * caller to interpret. A parameter-free query must skip prepare(): prepare() unconditionally
- * reads response.responseData.parameterData.columns, which the server omits entirely when there
- * are no `?` placeholders, so a parameter-free prepare() throws "Cannot read properties of
- * undefined (reading 'columns')".
+ * caller to interpret. A parameter-free query skips prepare() because a prepared statement
+ * costs two extra round-trips (prepare and close) and gains nothing without bound values. Driver
+ * versions before 0.9.0 could not prepare such a statement at all (exasol-driver-ts#131).
  *
  * Shared low-level primitive for every SELECT/DML caller in this codebase — Schema Explorer,
- * selectRows/execute.ts's runSelect(), and executeQuery/execute.ts's runQuery() all hit this same
- * driver quirk and differ only in how they interpret the resulting response.
+ * selectRows/execute.ts's runSelect(), and executeQuery/execute.ts's runQuery() — which differ
+ * only in how they interpret the resulting response.
  *
  * @param driver - an already-connected ExasolDriver instance
  * @param query - the statement text
