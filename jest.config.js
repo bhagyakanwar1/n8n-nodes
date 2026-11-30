@@ -38,10 +38,10 @@ module.exports = {
 			// Raises the test timeout via jest.setTimeout(); a testTimeout here would be ignored
 			// (see the comment in jestSetup.ts).
 			setupFilesAfterEnv: ['<rootDir>/tests/integration/jestSetup.ts'],
-			// Run suites sequentially so only one worker calls startExasolContainer().
-			// Multiple parallel workers would each spin up their own exasol/docker-db
-			// (~3-4 GB each), which OOMs the CI runner.
-			maxWorkers: 1,
+			// Suites must run sequentially, so that only one of them starts exasol/docker-db and
+			// the others reuse it. maxWorkers can't enforce that here: like testTimeout, it is a
+			// root-level option that Jest ignores in a project, so the itest script passes
+			// --runInBand instead.
 		},
 	],
 };

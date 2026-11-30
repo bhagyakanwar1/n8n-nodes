@@ -24,7 +24,7 @@
 		"release": "n8n-node release",
 		"prepublishOnly": "n8n-node prerelease",
 		"test": "jest --selectProjects unit",
-		"itest": "jest --selectProjects itest --passWithNoTests",
+		"itest": "jest --selectProjects itest --runInBand --passWithNoTests",
 		"test:all": "jest"
 	},
 	"files": [

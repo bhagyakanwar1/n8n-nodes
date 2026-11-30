@@ -9,10 +9,11 @@ const STARTUP_TIMEOUT_MS = 3 * 60 * 1000;
  * `startExasolContainer`. Pass this as the second argument to `beforeAll`
  * to prevent Jest from killing the hook before the container is ready.
  *
- * Adds a 30-second buffer on top of the container startup timeout to allow
- * for `openConnection` and other setup work.
+ * The startup timeout only starts once the container runs, so on top of it
+ * this allows time for pulling the image (~1 GB, uncached on a fresh CI runner)
+ * and for `openConnection` and other setup work.
  */
-export const CONTAINER_HOOK_TIMEOUT_MS = STARTUP_TIMEOUT_MS + 30_000;
+export const CONTAINER_HOOK_TIMEOUT_MS = STARTUP_TIMEOUT_MS + 3 * 60 * 1000;
 
 /**
  * Points integration tests at an Exasol instance that is already running (e.g. in a VM or a
