@@ -56,6 +56,14 @@ describe('resultSetToRows()', () => {
 		expect(resultSetToRows(rs)).toEqual([]);
 	});
 
+	// The driver stops fetching at the credential's Result Row Limit but keeps numRows at the size
+	// of the whole result set, so only the fetched rows (numRowsInMessage) may become row objects.
+	it('returns only the fetched rows when the result set was cut off by the row limit', () => {
+		const rs = { ...resultSet([{ ID: 1 }, { ID: 2 }]), numRows: 5000 } as ResultSet;
+
+		expect(resultSetToRows(rs)).toEqual([{ ID: 1 }, { ID: 2 }]);
+	});
+
 	it('converts a null cell to null rather than undefined', () => {
 		expect(resultSetToRows(resultSet([{ ID: 1, NOTES: null }]))).toEqual([{ ID: 1, NOTES: null }]);
 	});

@@ -24,4 +24,23 @@ describe('ExasolApi credential type', () => {
 		expect(resultSetMaxRowsProp?.type).toBe('number');
 		expect(resultSetMaxRowsProp?.default).toBe(1000);
 	});
+
+	it('keeps the host field name, so saved credentials still load', () => {
+		const hostProp = creds.properties.find((p) => p.name === 'host');
+		expect(hostProp?.displayName).toBe('Host or Connection String');
+	});
+
+	it('validates the server certificate by default', () => {
+		const prop = creds.properties.find((p) => p.name === 'validateServerCertificate');
+		expect(prop?.type).toBe('boolean');
+		expect(prop?.default).toBe(true);
+	});
+
+	it('defaults connectTimeout to 20 seconds and allows 0', () => {
+		const prop = creds.properties.find((p) => p.name === 'connectTimeout');
+		expect(prop?.type).toBe('number');
+		expect(prop?.default).toBe(20);
+		expect(prop?.typeOptions?.minValue).toBe(0);
+		expect(prop?.typeOptions?.maxValue).toBe(2147483);
+	});
 });

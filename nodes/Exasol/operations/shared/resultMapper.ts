@@ -13,9 +13,12 @@ export type ExasolColumnValue = string | number | boolean | null;
  * Execute Query needs, since that branching differs per operation.
  */
 export function resultSetToRows(resultSet: ResultSet): Array<Record<string, ExasolColumnValue>> {
-	const { columns, data, numRows } = resultSet;
-	if (!data || numRows === 0) return [];
-	return Array.from({ length: numRows }, (_, rowIdx) => {
+	// numRowsInMessage, not numRows: numRows is the size of the whole result set on the server,
+	// while data only holds the rows the driver fetched, which the credential's Result Row Limit
+	// can cut short. The driver's own QueryResult.getRows() counts rows the same way.
+	const { columns, data, numRowsInMessage } = resultSet;
+	if (!data || numRowsInMessage === 0) return [];
+	return Array.from({ length: numRowsInMessage }, (_, rowIdx) => {
 		const row: Record<string, ExasolColumnValue> = {};
 		columns.forEach((col, colIdx) => {
 			row[col.name] = data[colIdx]?.[rowIdx] ?? null;

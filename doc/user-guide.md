@@ -9,6 +9,80 @@ All Database operations (everything except the three Schema Explorer operations)
 and **Table** field backed by dropdowns populated from the database; you can also type in a value
 using an [n8n expression](https://docs.n8n.io/code/expressions/) instead of picking from the list.
 
+## Credentials
+
+The **Exasol API** credential holds the connection settings shared by all operations.
+
+| Field | Default | Description |
+|---|---|---|
+| Host or Connection String | | Host name, IP address or Exasol connection string, see below. |
+| Port | `8563` | Port for hosts that don't specify their own port in the connection string. |
+| User, Password | | Database login. |
+| Schema | | Default schema for queries (optional). |
+| Result Row Limit | `1000` | Maximum rows fetched per result set; `0` fetches all rows. |
+| Validate Server Certificate | on | Accept only certificates from a trusted certificate authority that match the host name. See [Server certificates](#server-certificates). |
+| Connect Timeout (Seconds) | `20` | How long to wait for the connection to a single host before trying the next one, and separately for the login. `0` waits indefinitely. |
+
+### Connection string
+
+The host field accepts the same connection string syntax as the other Exasol drivers:
+
+```
+host[..range][/fingerprint][:port][,host[..range][/fingerprint][:port]...]
+```
+
+* A range expands the last number in a host name: `10.0.0.10..12` means `10.0.0.10`, `10.0.0.11`
+  and `10.0.0.12`; `exasol1..3.example.com` means `exasol1.example.com` to `exasol3.example.com`.
+* Separate several hosts or ranges with commas: `exasol1..3,exasol10`.
+* Enclose IPv6 addresses in brackets: `[2001:db8::1]:8563`.
+* The node tries the hosts in random order and connects to the first one it can reach. Errors
+  after the connection is open, such as a wrong password, are not retried on other hosts. If no
+  host can be reached, the error lists every host with the reason it failed (`E-EDJS-42`).
+* A port in the connection string overrides the **Port** field. It applies to its own part and all
+  preceding parts without a port, so `exasol1,exasol2:8564` uses port 8564 for both hosts.
+* A fingerprint applies the same way, to its own part and all preceding parts without one.
+
+Example: `10.0.0.10..12/A1B2…F9:8563` connects to one of three cluster nodes and accepts only the
+server certificate with that fingerprint.
+
+### Server certificates
+
+Connections are always encrypted with TLS. The node checks the server certificate in one of three
+ways:
+
+| Mode | Accepts | Configuration |
+|---|---|---|
+| Validate (default) | A certificate from a trusted certificate authority that matches the host name | Default |
+| Fingerprint | Only the certificate with the given SHA-256 fingerprint | `host/<fingerprint>` in the connection string |
+| No validation | Any certificate | **Validate Server Certificate** off, or `host/nocertcheck` |
+
+Exasol databases often use a self-signed certificate, for example `exasol/docker-db`, on-premise
+clusters, or Exasol SaaS private endpoints reached by IP address. Validation then fails with
+`E-EDJS-49`, which suggests adding the certificate fingerprint to the connection string. Prefer
+the fingerprint over turning validation off: it still protects against man-in-the-middle attacks.
+
+The fingerprint is the hexadecimal SHA-256 hash of the certificate (64 characters, colons not
+allowed). You can read it with:
+
+```bash
+openssl s_client -connect exasol.example.com:8563 </dev/null 2>/dev/null \
+  | openssl x509 -noout -fingerprint -sha256 | sed 's/.*=//; s/://g'
+```
+
+If the server presents a different certificate, the connection fails with `E-EDJS-46` before any
+credentials are sent. A fingerprint of the wrong length fails with `E-EDJS-48`.
+
+Turning **Validate Server Certificate** off (or using `nocertcheck`) accepts any certificate. The
+node logs a warning to the n8n log when it connects this way.
+
+> **Note:** Earlier versions of this node could only skip certificate validation through the
+> environment variable `NODE_TLS_REJECT_UNAUTHORIZED=0`, which disables validation for every node
+> in the n8n process. The node still honors it — with the variable set, it behaves as if
+> **Validate Server Certificate** were off, while fingerprints keep being checked — but it is no
+> longer needed. Remove the variable and use a fingerprint instead. For credentials that rely on
+> the variable (Validate Server Certificate on, no fingerprint or `nocertcheck` in the host), the
+> node logs its warning only once per n8n process instead of on every connection.
+
 ## Database operations
 
 ### Execute Query
