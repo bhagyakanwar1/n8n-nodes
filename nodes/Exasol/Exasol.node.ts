@@ -301,7 +301,7 @@ export class Exasol implements INodeType {
 						value: 'upsert',
 						description:
 							'Create a new record, or update the current one if it already exists (upsert)',
-						action: 'Upsert rows',
+						action: 'Insert or update rows',
 					},
 					{
 						name: 'Delete',

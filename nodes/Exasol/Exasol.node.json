@@ -2,7 +2,7 @@
 	"node": "n8n-nodes-exasol.exasol",
 	"nodeVersion": "1.0",
 	"codexVersion": "1.0",
-	"categories": ["Database"],
+	"categories": ["Data & Storage"],
 	"resources": {
 		"primaryDocumentation": [
 			{

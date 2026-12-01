@@ -21,9 +21,19 @@ credentials saved with earlier versions, which waited indefinitely.
 ## Bug Fixes
 
 * #48: Fixed queries returning more rows than the Result Row Limit: the node emitted one item per row of the whole result set, with empty values beyond the limit.
+* #50: Fixed the CI security audit failing on vulnerable development dependencies:
+  * Updated the vulnerable development dependencies, including `@n8n/node-cli` 1.x, and patched the transitive `qs` with an `overrides` entry.
+  * Audited only production dependencies in CI and in the publish workflow (`npm audit --omit=dev`); development dependencies stay covered by Dependabot. The remaining high findings come from `zod` 3, which all `n8n-workflow` releases depend on and which has no patched 3.x release.
+  * Changed the node category from `Database` to `Data & Storage` and the Upsert action label to "Insert or update rows", as required by the new lint rules.
+  * Turned off the lint rule that asks to group the operations into resources, since that would change the parameters of saved workflows.
 
 ## Dependency Updates
 
 ### Compile Dependency Updates
 
 * Updated `@exasol/exasol-driver-ts:^0.4.1` to `^0.9.0`
+
+### Development Dependency Updates
+
+* Updated `release-it:^20.2.1` to `^21.1.3`
+* Updated `@n8n/node-cli:*` to `^1.5.0`
