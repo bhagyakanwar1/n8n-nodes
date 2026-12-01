@@ -61,7 +61,12 @@ describe('Connection settings', () => {
 			const result = await testCredential({});
 
 			expect(result.status).toBe('Error');
-			expect(result.message).toContain('E-EDJS-49');
+			// The certificate error is reported per host inside the "no host reachable" error.
+			expect(result.message).toMatch(/^E-EDJS-42: Could not connect to Exasol\./);
+			expect(result.message).toContain(
+				`E-EDJS-49: Server certificate of host '${creds.host}' is not trusted`,
+			);
+			expect(result.message).toContain('add the SHA-256 fingerprint of the server certificate');
 		});
 
 		it('connects with the certificate fingerprint in the host', async () => {
@@ -87,14 +92,20 @@ describe('Connection settings', () => {
 			const result = await testCredential({ host: `${creds.host}/${wrong}` });
 
 			expect(result.status).toBe('Error');
-			expect(result.message).toContain('E-EDJS-46');
+			expect(result.message).toMatch(
+				new RegExp(
+					`^E-EDJS-46: Provided fingerprint '${wrong}' did not match server fingerprint '${fingerprint}'`,
+				),
+			);
 		});
 
 		it('rejects a truncated fingerprint with E-EDJS-48', async () => {
 			const result = await testCredential({ host: `${creds.host}/${fingerprint.slice(0, 40)}` });
 
 			expect(result.status).toBe('Error');
-			expect(result.message).toContain('E-EDJS-48');
+			expect(result.message).toMatch(
+				/^E-EDJS-48: Certificate fingerprint '[0-9A-F]{40}' in the connection string has '40' characters/,
+			);
 		});
 
 		it('connects with nocertcheck and logs a warning', async () => {
@@ -119,7 +130,7 @@ describe('Connection settings', () => {
 
 			const result = await testCredential({ host: `${creds.host}/${wrong}` });
 
-			expect(result.message).toContain('E-EDJS-46');
+			expect(result.message).toMatch(/^E-EDJS-46: Provided fingerprint '\w+' did not match/);
 		});
 	});
 
@@ -140,17 +151,24 @@ describe('Connection settings', () => {
 			const result = await testCredential({ host: refused });
 
 			expect(result.status).toBe('Error');
-			expect(result.message).toContain('E-EDJS-42');
+			expect(result.message).toMatch(
+				/^E-EDJS-42: Could not connect to Exasol\. Tried '3' host\(s\)/,
+			);
+			// The hosts are tried in random order, so each one's entry is checked on its own.
 			for (const host of ['127.0.0.1', '127.0.0.2', '127.0.0.3']) {
-				expect(result.message).toContain(host);
+				expect(result.message).toContain(
+					`wss://${host}:1: E-EDJS-16: Socket error: 'connect ECONNREFUSED ${host}:1'`,
+				);
 			}
 		});
 
 		it('reports an invalid connection string', async () => {
-			const result = await testCredential({ host: `${creds.host}..x` });
+			const result = await testCredential({ host: `${creds.host}/not-a-fingerprint` });
 
 			expect(result.status).toBe('Error');
-			expect(result.message).toMatch(/E-EDJS-\d+/);
+			expect(result.message).toMatch(
+				/^E-EDJS-39: Invalid connection string '.*\/not-a-fingerprint'\. Use the format host\[\.\.range\]/,
+			);
 		});
 	});
 
@@ -162,7 +180,9 @@ describe('Connection settings', () => {
 			});
 
 			expect(result.status).toBe('Error');
-			expect(result.message).toContain('E-EDJS-51');
+			expect(result.message).toMatch(
+				/^E-EDJS-51: Login failed: code: '08004', message: 'Connection exception - authentication failed\.'/,
+			);
 		});
 	});
 });

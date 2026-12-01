@@ -97,6 +97,14 @@ npm run test:all       # unit + integration
 
 Aim for near 100% line and branch coverage. Do not skip coverage for branches that are reachable; only exclude truly unreachable code with a `/* istanbul ignore next */` comment and a brief explanation.
 
+### Asserting errors
+
+When a test expects an error, assert at least the start of its message, not just the error code
+(e.g. `toMatch(/^E-EDJS-46: Provided fingerprint '\w+' did not match/)` rather than
+`toContain('E-EDJS-46')`). Readers rarely remember what an error code means, and a code alone
+can pass for the wrong reason. For errors that wrap others (e.g. `E-EDJS-42` listing each host's
+cause), assert the outer message's start and the relevant inner message.
+
 ### Unit tests
 
 - Location: `tests/unit/*.test.ts`
