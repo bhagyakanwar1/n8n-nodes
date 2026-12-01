@@ -170,4 +170,23 @@ describe('Delete operation', () => {
 		expect((thrown as Error).message).toMatch(/^Where condition on column "NAME" has no value: /);
 		expect(await rowsInItems()).toHaveLength(3);
 	});
+
+	// Documented in the user guide's warning: not equals with an empty value becomes IS NOT NULL.
+	it('deletes every row with a value when not equals has an empty value', async () => {
+		await fixture.connection.execute(`UPDATE ${fixture.schema}.ITEMS SET NAME = '' WHERE ID = 2`);
+		const ctx = buildExecuteFunctions({
+			container: fixture.container,
+			operation: 'delete',
+			params: {
+				schema: fixture.schema,
+				table: 'ITEMS',
+				where: { conditions: [{ column: 'NAME', operator: 'notEquals', value: '' }] },
+			},
+			items: [{ json: {} }],
+		});
+		const [result] = await new Exasol().execute.call(ctx);
+
+		expect(result).toEqual([{ json: { affectedRows: 2 }, pairedItem: { item: 0 } }]);
+		expect(await rowsInItems()).toEqual([{ ID: 2, NAME: null, ALTITUDE: 1850 }]);
+	});
 });

@@ -171,13 +171,13 @@ function validateCombinator(combinator: unknown): asserts combinator is 'AND' | 
  *
  * @throws Error when a value-taking condition's value is undefined
  */
-function nullSafeOperator(condition: WhereCondition, column: string): WhereOperator {
+function nullSafeOperator(condition: WhereCondition): WhereOperator {
 	if (NULLARY_OPERATORS.has(condition.operator)) return condition.operator;
 	if (condition.value === undefined) {
 		throw new Error(
-			`Where condition on column ${column} has no value: its Value expression resolved to ` +
-				'undefined, e.g. because it reads a field the input item does not have. To match ' +
-				'NULL values, use the Is Null or Is Not Null operator.',
+			`Where condition on column "${condition.column}" has no value: its Value expression ` +
+				'resolved to undefined, e.g. because it reads a field the input item does not have. ' +
+				'To match NULL values, use the Is Null or Is Not Null operator.',
 		);
 	}
 	const isEmpty = condition.value === '' || condition.value === null;
@@ -213,7 +213,7 @@ function buildConditionFragments(
 			throw new Error('Where column must be a non-empty string.');
 		}
 		const column = quoteIdentifier(condition.column);
-		const operator = nullSafeOperator(condition, column);
+		const operator = nullSafeOperator(condition);
 		const operatorSql = OPERATOR_SQL[operator];
 		if (NULLARY_OPERATORS.has(operator)) {
 			return `${column} ${operatorSql}`;

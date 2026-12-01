@@ -99,6 +99,12 @@ describe('buildWhereClause()', () => {
 		},
 	);
 
+	it('names the column unescaped in the undefined-value error', () => {
+		expect(() =>
+			buildWhereClause([{ column: 'A"B', operator: 'equals', value: undefined }]),
+		).toThrow(/^Where condition on column "A"B" has no value: /);
+	});
+
 	it('accepts an undefined value with IS NULL / IS NOT NULL, which take none', () => {
 		const result = buildWhereClause([
 			{ column: 'A', operator: 'isNull' },

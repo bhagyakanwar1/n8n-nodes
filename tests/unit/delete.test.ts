@@ -177,6 +177,21 @@ describe('Delete operation', () => {
 		);
 	});
 
+	it('turns equals with an empty string into IS NULL', async () => {
+		await node.execute.call(
+			makeContext({
+				where: { conditions: [{ column: 'NAME', operator: 'equals', value: '' }] },
+			}),
+		);
+
+		expect(mockDriver.query).toHaveBeenCalledWith(
+			'DELETE FROM "MY_SCHEMA"."MY_TABLE" WHERE "NAME" IS NULL',
+			undefined,
+			undefined,
+			'raw',
+		);
+	});
+
 	it('turns equals with a null value into IS NULL', async () => {
 		await node.execute.call(
 			makeContext({
