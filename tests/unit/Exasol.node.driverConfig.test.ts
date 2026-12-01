@@ -202,7 +202,7 @@ describe('driver configuration', () => {
 			expect(logger.warn).toHaveBeenNthCalledWith(2, 'TypeError');
 		});
 
-		it('serializes other objects as JSON, and falls back to String() when that fails', async () => {
+		it('serializes other objects as JSON, and falls back to the type tag when that fails', async () => {
 			const { driverLogger } = await buildWith(baseCredential);
 			const circular: Record<string, unknown> = {};
 			circular.self = circular;

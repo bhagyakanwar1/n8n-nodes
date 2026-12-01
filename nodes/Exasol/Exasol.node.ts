@@ -93,7 +93,8 @@ function formatLogPart(part: unknown): string {
 	try {
 		return JSON.stringify(part);
 	} catch {
-		return String(part);
+		// Not serializable (e.g. circular): log the object's type tag, such as "[object Object]".
+		return Object.prototype.toString.call(part);
 	}
 }
 
