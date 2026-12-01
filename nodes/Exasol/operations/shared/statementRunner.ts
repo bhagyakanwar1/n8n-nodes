@@ -12,15 +12,14 @@ import { resultSetToRows, type ExasolColumnValue } from './resultMapper';
  * response is treated as zero affected rows rather than crashing.
  *
  * Shared by runStatement() and runRawStatement(), which differ only in how they obtain the
- * response (prepared stmt.execute() vs unprepared driver.query()), and by Insert, which executes
- * one prepared statement several times (see insert/execute.ts).
+ * response (prepared stmt.execute() vs unprepared driver.query()).
  *
  * @param response - the driver's response to an executed statement
  * @param failureMessage - fallback error text used when the driver reports an error without one,
  * or reports success with no responseData at all
  * @returns number of rows affected by the statement
  */
-export function interpretResponse(
+function interpretResponse(
 	response: SQLResponse<SQLQueriesResponse>,
 	failureMessage: string,
 ): number {
@@ -37,8 +36,8 @@ export function interpretResponse(
  * Runs a single prepared statement via prepare() + stmt.execute(), which prevents SQL injection
  * on the bound values (identifiers must be quoted separately by the caller via quoteIdentifier).
  *
- * Used by Update, which runs one statement per input item. Insert executes its prepared statement
- * several times instead and uses interpretResponse() directly.
+ * Shared by every write operation (Insert, Update, and — in later PRs — Upsert), which otherwise
+ * differ only in how the query and params are built and in the fallback error text.
  *
  * @param driver - an already-connected ExasolDriver instance
  * @param query - the prepared statement text

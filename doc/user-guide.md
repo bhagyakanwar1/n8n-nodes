@@ -125,10 +125,8 @@ Structured `SELECT` built from a schema/table picker instead of raw SQL. Fields:
 
 ### Insert
 
-Inserts every input item with a single prepared `INSERT` statement, one row per item. Large inputs
-are sent in chunks of up to 30,000 values, all in one transaction: the operation inserts either all
-rows or, on any error, none. Only when the connection is lost while committing is the outcome
-unknown, as with any database client. Returns `{ affectedRows: N }` only — Exasol has no `RETURNING` clause, so inserted
+Batches every input item into a single multi-row `INSERT` statement (one round-trip regardless of
+item count). Returns `{ affectedRows: N }` only — Exasol has no `RETURNING` clause, so inserted
 rows are never echoed back. Fields:
 
 - **Data Mode** – **Auto-Map Input Data** (default) uses the first input item's JSON keys as the
