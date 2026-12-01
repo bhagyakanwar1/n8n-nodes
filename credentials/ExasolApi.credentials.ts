@@ -67,7 +67,8 @@ export class ExasolApi implements ICredentialType {
 			description:
 				'Maximum number of rows fetched per result set for any query run with this credential. ' +
 				'Caps memory usage against unbounded queries — especially relevant when this node is ' +
-				'driven by an AI agent as a tool. Set to 0 to explicitly opt out and fetch all rows.',
+				'driven by an AI agent as a tool. Set to 0 to explicitly opt out and fetch all rows. ' +
+				'Does not apply to the schema and table lists in the node editor.',
 		},
 		{
 			displayName: 'Validate Server Certificate',

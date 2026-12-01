@@ -76,11 +76,36 @@ describe('Exasol node loadOptions', () => {
 				user: 'u',
 				password: 'p',
 				schema: '',
+				resultSetMaxRows: 2,
 			}),
 			getCurrentNodeParameter: jest.fn().mockReturnValue(opts.schema),
 			getNode: jest.fn().mockReturnValue({ name: 'Exasol', type: 'exasol' }),
 		} as unknown as ILoadOptionsFunctions;
 	}
+
+	// The credential's Result Row Limit protects workflow executions; applied to the dropdowns it
+	// would silently cut off the list of schemas or tables.
+	describe('Result Row Limit', () => {
+		/** The resultSetMaxRows the driver was constructed with (second constructor argument). */
+		function driverRowLimit(): unknown {
+			return (MockedExasolDriver.mock.calls[0][1] as { resultSetMaxRows?: unknown })
+				.resultSetMaxRows;
+		}
+
+		it('is not applied by listSchemas', async () => {
+			mockDriver.query.mockResolvedValue({ getRows: () => [] });
+
+			await node.methods.loadOptions.listSchemas.call(makeContext());
+
+			expect(driverRowLimit()).toBeUndefined();
+		});
+
+		it.each(['listTables', 'listTablesAndViews'] as const)('is not applied by %s', async (method) => {
+			await node.methods.loadOptions[method].call(makeContext({ schema: 'S' }));
+
+			expect(driverRowLimit()).toBeUndefined();
+		});
+	});
 
 	describe('listSchemas', () => {
 		it('returns one option per schema, using SCHEMA_NAME for both name and value', async () => {

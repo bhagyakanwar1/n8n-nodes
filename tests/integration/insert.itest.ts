@@ -94,4 +94,64 @@ describe('Insert operation', () => {
 		);
 		expect(await rowsInItems()).toEqual([]);
 	});
+
+	// The driver takes the values as spread arguments, which Node limits (~124k on Node 22): 130,000
+	// values in one call failed with "Maximum call stack size exceeded". They are sent in chunks.
+	describe('large inputs', () => {
+		/** Builds `count` items for a 10-column table WIDE (ID, C1..C9). */
+		function wideItems(count: number, name: (i: number) => string = () => 'x') {
+			return Array.from({ length: count }, (_, i) => ({
+				json: Object.fromEntries([
+					['ID', i],
+					...Array.from({ length: 9 }, (_, c) => [`C${c + 1}`, name(i)]),
+				]),
+			}));
+		}
+
+		/** Creates WIDE with VARCHAR(5) columns, so a longer value makes a row fail. */
+		async function createWideTable(): Promise<void> {
+			const columns = Array.from({ length: 9 }, (_, c) => `C${c + 1} VARCHAR(5)`).join(', ');
+			await fixture.connection.execute(`CREATE TABLE ${fixture.schema}.WIDE (ID INTEGER, ${columns})`);
+		}
+
+		/** Counts the rows in WIDE. */
+		async function wideRowCount(): Promise<number> {
+			const result = await fixture.connection.query(`SELECT COUNT(*) AS N FROM ${fixture.schema}.WIDE`);
+			return Number(result.getRows()[0].N);
+		}
+
+		it('inserts 13,000 items × 10 columns', async () => {
+			await createWideTable();
+			const ctx = buildExecuteFunctions({
+				container: fixture.container,
+				operation: 'insert',
+				params: { schema: fixture.schema, table: 'WIDE' },
+				items: wideItems(13_000),
+			});
+
+			const [result] = await new Exasol().execute.call(ctx);
+
+			expect(result[0].json).toEqual({ affectedRows: 13_000 });
+			expect(await wideRowCount()).toBe(13_000);
+		});
+
+		it('inserts no row when a row in a later chunk fails', async () => {
+			await createWideTable();
+			const ctx = buildExecuteFunctions({
+				container: fixture.container,
+				operation: 'insert',
+				params: { schema: fixture.schema, table: 'WIDE' },
+				// The last item's values are too long for VARCHAR(5).
+				items: wideItems(13_000, (i) => (i === 12_999 ? 'too long' : 'x')),
+			});
+
+			const thrown = await new Exasol().execute.call(ctx).catch((e) => e);
+
+			expect(thrown).toBeInstanceOf(NodeOperationError);
+			expect((thrown as Error).message).toMatch(
+				/^GlobalTransactionRollback msg: data exception - string data, right truncation/,
+			);
+			expect(await wideRowCount()).toBe(0);
+		});
+	});
 });

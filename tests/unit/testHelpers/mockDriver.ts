@@ -18,6 +18,9 @@ export type MockDriver = {
 	close: jest.Mock;
 	query: jest.Mock;
 	prepare: jest.Mock;
+	execute: jest.Mock;
+	/** Mirrors ExasolDriver.broken: whether the driver's connection broke. */
+	broken: boolean;
 };
 
 /**
@@ -55,6 +58,8 @@ export function setupMockDriver(): { mockDriver: MockDriver; mockStatement: Mock
 		close: jest.fn().mockResolvedValue(undefined),
 		query: jest.fn(),
 		prepare: jest.fn().mockResolvedValue(mockStatement),
+		execute: jest.fn().mockResolvedValue(0),
+		broken: false,
 	};
 	MockedExasolDriver.mockImplementation(() => mockDriver as unknown as ExasolDriver);
 	return { mockDriver, mockStatement };

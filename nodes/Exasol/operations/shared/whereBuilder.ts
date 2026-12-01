@@ -159,12 +159,41 @@ function validateCombinator(combinator: unknown): asserts combinator is 'AND' | 
 }
 
 /**
+ * Turns an Equals / Not Equals comparison with an empty string or NULL into IS NULL / IS NOT NULL.
+ * Exasol stores `''` as NULL, and `column = NULL` is never true in SQL, so the comparison as
+ * written would match no rows at all — while the user evidently means the rows without a value.
+ * Every other operator is returned unchanged: e.g. `< ''` has no sensible NULL counterpart.
+ *
+ * `undefined` is not treated as empty but rejected, for every operator that takes a value. The
+ * Value field defaults to `''` (n8n fills in defaults before execution), so `undefined` only comes
+ * from an expression reading a field the input item doesn't have (e.g. `{{ $json.id }}`) — a
+ * mistake that would otherwise match nothing or, rewritten, update or delete every NULL row.
+ *
+ * @throws Error when a value-taking condition's value is undefined
+ */
+function nullSafeOperator(condition: WhereCondition, column: string): WhereOperator {
+	if (NULLARY_OPERATORS.has(condition.operator)) return condition.operator;
+	if (condition.value === undefined) {
+		throw new Error(
+			`Where condition on column ${column} has no value: its Value expression resolved to ` +
+				'undefined, e.g. because it reads a field the input item does not have. To match ' +
+				'NULL values, use the Is Null or Is Not Null operator.',
+		);
+	}
+	const isEmpty = condition.value === '' || condition.value === null;
+	if (isEmpty && condition.operator === 'equals') return 'isNull';
+	if (isEmpty && condition.operator === 'notEquals') return 'isNotNull';
+	return condition.operator;
+}
+
+/**
  * Builds one `"column" OP <value>` fragment per condition (or `"column" OP` for IS NULL / IS NOT
  * NULL, which take no value) — the piece shared by both buildWhereClause() (bind-parameter
  * values) and buildWhereClauseLiteral() (inline-literal values). `renderValue` supplies the
  * OP's right-hand side and is the only difference between the two callers.
  *
- * @throws Error when a condition's operator is outside the known allow-list, or its column is empty
+ * @throws Error when a condition's operator is outside the known allow-list, its column is empty,
+ *   or its value is undefined (see nullSafeOperator())
  */
 function buildConditionFragments(
 	conditions: WhereCondition[],
@@ -184,8 +213,9 @@ function buildConditionFragments(
 			throw new Error('Where column must be a non-empty string.');
 		}
 		const column = quoteIdentifier(condition.column);
-		const operatorSql = OPERATOR_SQL[condition.operator];
-		if (NULLARY_OPERATORS.has(condition.operator)) {
+		const operator = nullSafeOperator(condition, column);
+		const operatorSql = OPERATOR_SQL[operator];
+		if (NULLARY_OPERATORS.has(operator)) {
 			return `${column} ${operatorSql}`;
 		}
 		return `${column} ${operatorSql} ${renderValue(condition.value)}`;

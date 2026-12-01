@@ -11,7 +11,7 @@ import { requireNonEmpty } from '../shared/validation';
 /**
  * Executes the "Upsert" operation for all n8n input items.
  *
- * Like Insert, Upsert combines every input item into a single statement sent in one round-trip:
+ * Upsert combines every input item into a single statement sent in one round-trip:
  * mergeBuilder.ts's buildMergeQuery() assembles a batched `MERGE INTO ... USING (VALUES ...)`
  * statement with one source row per item, rather than running one MERGE per item. The operation
  * therefore succeeds or fails as a whole rather than per item: a single output item is returned,

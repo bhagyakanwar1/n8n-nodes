@@ -14,7 +14,7 @@ const displayOptions = {
  * INodeProperties entries rendered when operation === 'delete'.
  *
  * Delete issues one DELETE statement per n8n input item — like Update, and unlike Insert, which
- * batches every item into a single multi-row statement. There is no column mapping here (DELETE
+ * sends every item as bound data to a single prepared statement. There is no column mapping here (DELETE
  * has no SET clause), so this is just the schema/table pickers plus the shared WHERE builder.
  * WHERE reuses the same fixed-collection shape as Select Rows and Update; it is required here —
  * an empty Where would otherwise delete every row in the table, which execute.ts guards against

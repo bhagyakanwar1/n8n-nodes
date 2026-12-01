@@ -136,4 +136,28 @@ describe('Update operation', () => {
 			`(query: UPDATE "${fixture.schema}"."NO_SUCH_TABLE"`,
 		);
 	});
+
+	it('updates the rows where the column is NULL when equals has an empty value', async () => {
+		await fixture.connection.execute(`UPDATE ${fixture.schema}.ITEMS SET NAME = '' WHERE ID = 2`);
+		const ctx = buildExecuteFunctions({
+			container: fixture.container,
+			operation: 'update',
+			params: {
+				schema: fixture.schema,
+				table: 'ITEMS',
+				dataMode: 'defineBelow',
+				columns: { mappings: [{ column: 'ALTITUDE', value: 0 }] },
+				where: { conditions: [{ column: 'NAME', operator: 'equals', value: '' }] },
+			},
+			items: [{ json: {} }],
+		});
+		const [result] = await new Exasol().execute.call(ctx);
+
+		expect(result).toEqual([{ json: { affectedRows: 1 }, pairedItem: { item: 0 } }]);
+		expect(await rowsInItems()).toEqual([
+			{ ID: 1, NAME: 'Val Thorens', ALTITUDE: 2300 },
+			{ ID: 2, NAME: null, ALTITUDE: 0 },
+			{ ID: 3, NAME: 'Kitzbuhel', ALTITUDE: 762 },
+		]);
+	});
 });

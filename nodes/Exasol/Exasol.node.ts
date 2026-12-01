@@ -214,6 +214,19 @@ function buildDriver(creds: ExasolCredentials, logger: Logger | undefined): Exas
 	);
 }
 
+/**
+ * Builds the driver for the loadOptions methods, which fill the editor's dropdowns. The
+ * credential's Result Row Limit protects workflow executions from unbounded results; applied
+ * here, it would silently cut off the list of schemas or tables, so it is turned off
+ * (0 means "no limit").
+ *
+ * @param context - the loadOptions context, for the credential and n8n's logger
+ */
+async function buildLoadOptionsDriver(context: ILoadOptionsFunctions): Promise<ExasolDriver> {
+	const credentials = (await context.getCredentials('exasolApi')) as unknown as ExasolCredentials;
+	return buildDriver({ ...credentials, resultSetMaxRows: 0 }, context.logger);
+}
+
 // Shared by listTables and listTablesAndViews below, whose only difference is the query text:
 // opens a short-lived connection, runs a single-column SELECT via runRows() (shared/
 // statementRunner.ts — the same prepare/execute/raw-vs-prepared branching and row pivot used by
@@ -230,8 +243,7 @@ async function fetchFirstColumnOptions(
 	query: string,
 	params: unknown[],
 ): Promise<INodePropertyOptions[]> {
-	const credentials = await this.getCredentials('exasolApi');
-	const driver = buildDriver(credentials as unknown as ExasolCredentials, this.logger);
+	const driver = await buildLoadOptionsDriver(this);
 	try {
 		await driver.connect();
 		let rows: QueryRow[];
@@ -371,8 +383,7 @@ export class Exasol implements INodeType {
 	methods = {
 		loadOptions: {
 			async listSchemas(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
-				const credentials = await this.getCredentials('exasolApi');
-				const driver = buildDriver(credentials as unknown as ExasolCredentials, this.logger);
+				const driver = await buildLoadOptionsDriver(this);
 				try {
 					await driver.connect();
 					const result = await driver.query(

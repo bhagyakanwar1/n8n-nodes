@@ -19,7 +19,7 @@ The **Exasol API** credential holds the connection settings shared by all operat
 | Port | `8563` | Port for hosts that don't specify their own port in the connection string. |
 | User, Password | | Database login. |
 | Schema | | Default schema for queries (optional). |
-| Result Row Limit | `1000` | Maximum rows fetched per result set; `0` fetches all rows. |
+| Result Row Limit | `1000` | Maximum rows fetched per result set; `0` fetches all rows. Does not apply to the schema and table lists in the node editor. |
 | Validate Server Certificate | on | Accept only certificates from a trusted certificate authority that match the host name. See [Server certificates](#server-certificates). |
 | Connect Timeout (Seconds) | `20` | How long to wait for the connection to a single host before trying the next one, and separately for the login. `0` waits indefinitely. |
 
@@ -116,13 +116,19 @@ Structured `SELECT` built from a schema/table picker instead of raw SQL. Fields:
 - **Where** – repeatable list of `{ column, operator, value }` conditions, combined with a single
   AND/OR choice across all of them. Operators: equals, not equals, less/greater than (or equal),
   LIKE/NOT LIKE, REGEXP_LIKE/NOT REGEXP_LIKE, IS NULL/IS NOT NULL (the last two ignore the value).
+  Exasol stores an empty string as `NULL`, so equals/not equals with an empty (or `NULL`) value
+  becomes `IS NULL`/`IS NOT NULL` — the same in Update and Delete (see the warning under Update).
+  A value that resolves to `undefined` — typically an expression such as `{{ $json.id }}` reading
+  a field the item doesn't have — is rejected with an error, for every operator that takes a value.
   No conditions means no `WHERE` clause — every row is returned (subject to Limit).
 - **Sort** – repeatable list of `{ column, direction }` rules, applied in priority order.
 
 ### Insert
 
-Batches every input item into a single multi-row `INSERT` statement (one round-trip regardless of
-item count). Returns `{ affectedRows: N }` only — Exasol has no `RETURNING` clause, so inserted
+Inserts every input item with a single prepared `INSERT` statement, one row per item. Large inputs
+are sent in chunks of up to 30,000 values, all in one transaction: the operation inserts either all
+rows or, on any error, none. Only when the connection is lost while committing is the outcome
+unknown, as with any database client. Returns `{ affectedRows: N }` only — Exasol has no `RETURNING` clause, so inserted
 rows are never echoed back. Fields:
 
 - **Data Mode** – **Auto-Map Input Data** (default) uses the first input item's JSON keys as the
@@ -138,11 +144,22 @@ several rows per item). Returns `{ affectedRows: N }`. Fields:
 - **Where** – same shape as Select Rows, but **required**: an item with no conditions is rejected
   rather than updating every row in the table.
 
+> **Warning:** In Update and Delete, an equals/not equals condition with an empty value matches
+> rows, it doesn't match nothing. Exasol stores an empty string as `NULL`, so the node turns
+> `column = ''` into `column IS NULL` and `column != ''` into `column IS NOT NULL`; the same
+> applies to a `null` value. A condition whose Value was left empty, or an expression such as
+> `{{ $json.id }}` that is empty or `null` for some items, therefore updates or deletes every row where the
+> column is `NULL` — or, with not equals, every row where it has a value, which can be most of the
+> table. If your input may contain empty values, filter those items out before this node (e.g.
+> with an **If** or **Filter** node), or use **Is Null**/**Is Not Null** explicitly when that is
+> what you mean.
+
 ### Delete
 
 Issues one `DELETE` statement per input item. No column mapping (there's no `SET` clause) — just
 the schema/table pickers and **Where**, required for the same reason as Update: an empty `Where`
-is rejected rather than deleting every row. Returns `{ affectedRows: N }`.
+is rejected rather than deleting every row. Returns `{ affectedRows: N }`. The warning about
+empty values under Update applies to Delete as well.
 
 Unlike Select Rows and Update, Delete's `Where` values are inlined as SQL literals rather than
 bound as `?` parameters — Exasol's prepared `DELETE` only accepts parameterized conditions of the
@@ -164,9 +181,11 @@ Returns `{ affectedRows: N }`. Fields:
 
 Two validation rules worth knowing before they surprise you at runtime:
 
-- A row with a `NULL`/missing value in a Conflict Column is **rejected** rather than silently
-  inserted as a duplicate. Exasol's `MERGE ON` clause only supports `=`, which never matches
-  `NULL`, so a `NULL` conflict value can't be matched safely at the SQL level.
+- A row with a `NULL`/missing or empty-string value in a Conflict Column is **rejected** rather
+  than silently inserted as a duplicate. Exasol's `MERGE ON` clause only supports `=`, which never
+  matches `NULL`, so a `NULL` conflict value can't be matched safely at the SQL level. Exasol stores
+  an empty string as `NULL`, so the same applies to `''` — the default of the Value field in
+  **Map Each Column Below** mode.
 - Two or more rows in the same batch sharing the same Conflict Column value(s) are also
   **rejected** up front, before the statement runs. `MERGE` only matches source rows against the
   target table, never against each other, so without this check an in-batch duplicate would either

@@ -12,9 +12,9 @@ const displayOptions = {
 /**
  * INodeProperties entries rendered when operation === 'insert'.
  *
- * Insert combines every n8n input item into a single multi-row INSERT statement (one VALUES
- * tuple per item), sent in one round-trip — unlike Select Rows/Update/Delete, which issue one
- * statement per item. Column values for each row come from either the input item's own JSON
+ * Insert sends every n8n input item as one row of bound data to a single prepared INSERT statement
+ * (in chunks within one transaction for large inputs) — unlike Select Rows/Update/Delete, which
+ * issue one statement per item. Column values for each row come from either the input item's own JSON
  * (Auto-Map Input Data) or an explicit list of column/value pairs configured on the node (Map
  * Each Column Below).
  */

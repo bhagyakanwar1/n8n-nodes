@@ -128,4 +128,46 @@ describe('Delete operation', () => {
 			`(query: DELETE FROM "${fixture.schema}"."NO_SUCH_TABLE"`,
 		);
 	});
+
+	it('deletes the rows where the column is NULL when equals has an empty value', async () => {
+		await fixture.connection.execute(`UPDATE ${fixture.schema}.ITEMS SET NAME = '' WHERE ID = 2`);
+		const ctx = buildExecuteFunctions({
+			container: fixture.container,
+			operation: 'delete',
+			params: {
+				schema: fixture.schema,
+				table: 'ITEMS',
+				where: { conditions: [{ column: 'NAME', operator: 'equals', value: '' }] },
+			},
+			items: [{ json: {} }],
+		});
+		const [result] = await new Exasol().execute.call(ctx);
+
+		expect(result).toEqual([{ json: { affectedRows: 1 }, pairedItem: { item: 0 } }]);
+		expect(await rowsInItems()).toEqual([
+			{ ID: 1, NAME: 'Val Thorens', ALTITUDE: 2300 },
+			{ ID: 3, NAME: 'Kitzbuhel', ALTITUDE: 762 },
+		]);
+	});
+
+	// undefined comes from an expression reading a field the item doesn't have, e.g. {{ $json.id }}.
+	it('rejects a Where value that resolved to undefined, and deletes nothing', async () => {
+		await fixture.connection.execute(`UPDATE ${fixture.schema}.ITEMS SET NAME = '' WHERE ID = 2`);
+		const ctx = buildExecuteFunctions({
+			container: fixture.container,
+			operation: 'delete',
+			params: {
+				schema: fixture.schema,
+				table: 'ITEMS',
+				where: { conditions: [{ column: 'NAME', operator: 'equals', value: undefined }] },
+			},
+			items: [{ json: {} }],
+		});
+
+		const thrown = await new Exasol().execute.call(ctx).catch((e) => e);
+
+		expect(thrown).toBeInstanceOf(NodeOperationError);
+		expect((thrown as Error).message).toMatch(/^Where condition on column "NAME" has no value: /);
+		expect(await rowsInItems()).toHaveLength(3);
+	});
 });

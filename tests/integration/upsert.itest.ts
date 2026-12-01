@@ -165,6 +165,29 @@ describe('Upsert operation', () => {
 		expect(rows.getRows()).toEqual([]);
 	});
 
+	// Exasol stores '' as NULL, so an empty-string key duplicated the row on every run before it
+	// was rejected like NULL.
+	it('rejects a row with an empty-string conflict-column value, and writes nothing', async () => {
+		await fixture.connection.execute(
+			`CREATE TABLE ${fixture.schema}.TEXT_KEY (K VARCHAR(20), V VARCHAR(20))`,
+		);
+		const ctx = buildExecuteFunctions({
+			container: fixture.container,
+			operation: 'upsert',
+			params: { schema: fixture.schema, table: 'TEXT_KEY', conflictColumns: ['K'] },
+			items: [{ json: { K: '', V: 'x' } }],
+		});
+
+		const thrown = await new Exasol().execute.call(ctx).catch((e) => e);
+
+		expect(thrown).toBeInstanceOf(NodeOperationError);
+		expect((thrown as NodeOperationError).message).toMatch(
+			/^Row 0 has no value for Conflict Column "K"\. /,
+		);
+		const rows = await fixture.connection.query(`SELECT K, V FROM ${fixture.schema}.TEXT_KEY`);
+		expect(rows.getRows()).toEqual([]);
+	});
+
 	// quoteLiteral()'s generic stringify fallback would render a JS Date via its verbose
 	// locale-formatted toString(), which Exasol can't parse as a TIMESTAMP — must go through the
 	// dedicated Date branch instead (see whereBuilder.test.ts's quoteLiteral() suite).

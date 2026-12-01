@@ -30,7 +30,7 @@ function updateColumnsFor(columns: string[], conflictColumns: unknown[]): string
 }
 
 /**
- * Rejects any row whose value is NULL/undefined in a conflict-column position.
+ * Rejects any row whose value is NULL/undefined or an empty string in a conflict-column position.
  *
  * Exasol's MERGE only permits a plain equivalence (`=`) in the ON clause — no `OR`, no
  * `IS NULL`/`COALESCE`/`NVL` wrapping, nothing beyond `<column> = <column>` per Exasol's own docs
@@ -41,8 +41,12 @@ function updateColumnsFor(columns: string[], conflictColumns: unknown[]): string
  * on every repeated upsert. Rejecting such rows up front trades that silent duplication for a
  * loud, actionable error.
  *
+ * An empty string is rejected too: Exasol stores `''` as NULL, so it duplicates rows in the same
+ * way. It is easy to hit, since the Value field in "Map Each Column Below" mode defaults to `''`.
+ * Whitespace-only strings are not NULL in Exasol and stay allowed.
+ *
  * @throws Error naming the row index and conflict column when a row's conflict-column value is
- *   NULL/undefined
+ *   NULL/undefined or an empty string
  */
 function assertNoNullConflictValues(
 	columns: string[],
@@ -52,13 +56,15 @@ function assertNoNullConflictValues(
 	const matchColumnIndexes = matchColumns.map((column) => columns.indexOf(column));
 	rows.forEach((row, rowIndex) => {
 		matchColumnIndexes.forEach((columnIndex, i) => {
-			if (row[columnIndex] === null || row[columnIndex] === undefined) {
+			const value = row[columnIndex];
+			if (value === null || value === undefined || value === '') {
 				throw new Error(
 					`Row ${rowIndex} has no value for Conflict Column "${matchColumns[i]}". Exasol's MERGE ` +
-						'ON clause only supports "=", which never matches NULL, so a row with a NULL ' +
-						'Conflict Column value cannot be safely upserted — it would insert a duplicate row ' +
-						'on every run instead of updating the existing one. Ensure every row has a non-NULL ' +
-						'value for each Conflict Column, or choose different Conflict Columns.',
+						'ON clause only supports "=", which never matches NULL, so a row with a NULL or ' +
+						'empty-string Conflict Column value (Exasol stores an empty string as NULL) cannot ' +
+						'be safely upserted — it would insert a duplicate row on every run instead of ' +
+						'updating the existing one. Ensure every row has a non-empty value for each ' +
+						'Conflict Column, or choose different Conflict Columns.',
 				);
 			}
 		});
@@ -143,7 +149,8 @@ function assertNoDuplicateConflictValues(
  * @param rows - one array of values per input item, in the same column order as `columns`
  * @returns the full MERGE statement text, with every row value inlined as a literal
  * @throws Error when conflictColumns is empty, contains a non-string/blank entry, names a column
- *   outside `columns`, when any row has a NULL/undefined value for a conflict column (see
+ *   outside `columns`, when any row has a NULL/undefined or empty-string value for a conflict
+ *   column (see
  *   assertNoNullConflictValues()), or when two or more rows share the same combination of
  *   conflict-column values (see assertNoDuplicateConflictValues())
  */

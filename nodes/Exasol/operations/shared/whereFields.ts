@@ -104,7 +104,7 @@ export function whereFields(
 							type: 'string',
 							default: '',
 							description:
-								'Value to compare against. Ignored when Operator is Is Null or Is Not Null.',
+								'Value to compare against. Ignored when Operator is Is Null or Is Not Null. With an empty value, Equals matches rows where the column is NULL and Not Equals matches rows where it is not NULL, since Exasol stores an empty string as NULL. An expression that resolves to undefined (e.g. a field the item doesn\'t have) is rejected.',
 						},
 					],
 				},
