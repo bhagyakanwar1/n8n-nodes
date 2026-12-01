@@ -133,6 +133,15 @@ rows are never echoed back. Fields:
   column list and every item's own values as its row, or **Map Each Column Below** to set an
   explicit column/value list (values support expressions, evaluated per item).
 
+> **Warning:** Insert and Upsert send all input items in one statement, and very large inputs
+> fail. Insert fails at around 120,000 values (items × columns, e.g. 12,000 items with 10 columns)
+> with `Maximum call stack size exceeded`; inside n8n the limit can be lower. Upsert fails at
+> around 20,000 items with 10 columns: the database closes the connection after about a minute
+> (`E-EDJS-36: Socket closed`). The exact limits depend on the data and the database. Nothing is
+> written when this happens. Until a future version lifts these limits, split large inputs with
+> n8n's **Loop Over Items** node into batches of a few thousand items, e.g. 5,000. Each batch is
+> then written separately, so a failing batch doesn't undo the batches before it.
+
 ### Update
 
 Issues one `UPDATE` statement per input item (unlike Insert, since one `WHERE` match can affect
@@ -170,7 +179,7 @@ Select Rows' and Update's are.
 
 Batches every input item into a single generated `MERGE INTO ... USING (VALUES ...) ...`
 statement (one round-trip regardless of item count) — Exasol has no `INSERT ... ON CONFLICT`.
-Returns `{ affectedRows: N }`. Fields:
+Returns `{ affectedRows: N }`. Large inputs can fail; see the warning under Insert. Fields:
 
 - **Data Mode** / **Columns** – same Auto-Map / Map Each Column Below pattern as Insert.
 - **Conflict Columns** – which of the mapped columns identify an existing row. These form the
