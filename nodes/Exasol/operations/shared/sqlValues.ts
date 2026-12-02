@@ -79,8 +79,10 @@ function formatTimestamp(date: Date, describe: () => string): string {
  */
 export function toSqlText(value: unknown, column: string, rowIndex?: number): string | null {
 	/** Names the value in error messages; built lazily, since only the error paths need it. */
-	const describe = () =>
-		`Value for column "${column}"${rowIndex === undefined ? '' : ` in row ${rowIndex}`}`;
+	const describe = () => {
+		const row = rowIndex === undefined ? '' : ` in row ${rowIndex}`;
+		return `Value for column "${column}"${row}`;
+	};
 
 	if (value === null || value === undefined) return null;
 	if (typeof value === 'string') return value;
@@ -98,8 +100,9 @@ export function toSqlText(value: unknown, column: string, rowIndex?: number): st
 		if (!value.isValid) throw new TypeError(`${describe()} is an invalid date.`);
 		return value.toFormat('yyyy-MM-dd HH:mm:ss.SSS');
 	}
+	const kind = Array.isArray(value) ? 'an array' : 'of type ' + typeof value;
 	throw new TypeError(
-		`${describe()} is ${Array.isArray(value) ? 'an array' : `of type ${typeof value}`}, which can't ` +
+		`${describe()} is ${kind}, which can't ` +
 			'be written to a column as is. To store it as JSON text, convert it with JSON.stringify() in ' +
 			'an expression, e.g. {{ JSON.stringify($json.meta) }}.',
 	);
