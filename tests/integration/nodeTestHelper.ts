@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { connect as tlsConnect } from 'tls';
 
-import type { IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
+import type { IExecuteFunctions, ILoadOptionsFunctions, INodeExecutionData } from 'n8n-workflow';
 
 import { ExasolDriver } from '@exasol/exasol-driver-ts';
 import type { ExaWebsocket, WebsocketOptions } from '@exasol/exasol-driver-ts';
@@ -185,4 +185,32 @@ export function buildExecuteFunctions(opts: ExecuteFunctionsOpts): IExecuteFunct
 		// most tests, but must exist so the node code can call it without throwing.
 		addExecutionHints: jest.fn(),
 	} as unknown as IExecuteFunctions;
+}
+
+/** Options for buildLoadOptionsFunctions(). */
+export interface LoadOptionsFunctionsOpts {
+	/** The container whose credentials populate `getCredentials('exasolApi')`. */
+	container: StartedTestContainer;
+	/** Values returned by `getCurrentNodeParameter(name)`, e.g. the selected `schema`. */
+	currentParams?: Record<string, unknown>;
+	/** Overrides or additions to the ExasolApi credential fields, e.g. `resultSetMaxRows`. */
+	credentials?: Record<string, unknown>;
+}
+
+/**
+ * Creates a mock `ILoadOptionsFunctions` wired to a real container for integration tests.
+ *
+ * `ILoadOptionsFunctions` is the context n8n passes to a node's loadOptions methods, which fill
+ * the editor's dropdowns. Unlike IExecuteFunctions it has no input items: parameters are read
+ * with `getCurrentNodeParameter(name)`, the value currently set in the editor.
+ */
+export function buildLoadOptionsFunctions(opts: LoadOptionsFunctionsOpts): ILoadOptionsFunctions {
+	const creds = getContainerCredentials(opts.container);
+	return {
+		getCredentials: jest.fn().mockResolvedValue({ ...creds, schema: '', ...opts.credentials }),
+		getCurrentNodeParameter: jest
+			.fn()
+			.mockImplementation((name: string) => opts.currentParams?.[name]),
+		getNode: jest.fn().mockReturnValue({ name: 'Exasol', type: 'exasol' }),
+	} as unknown as ILoadOptionsFunctions;
 }

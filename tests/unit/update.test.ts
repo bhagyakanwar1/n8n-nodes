@@ -134,6 +134,22 @@ describe('Update operation', () => {
 		]);
 	});
 
+	it('turns a Where equals with an empty string into IS NULL, with no bound WHERE value', async () => {
+		mockStatement.execute.mockResolvedValue(rowCountResult(1));
+
+		await node.execute.call(
+			makeContext({
+				items: [{ json: { NAME: 'a' } }],
+				where: { conditions: [{ column: 'ID', operator: 'equals', value: '' }] },
+			}),
+		);
+
+		expect(mockDriver.prepare).toHaveBeenCalledWith(
+			'UPDATE "MY_SCHEMA"."MY_TABLE" SET "NAME" = ? WHERE "ID" IS NULL',
+		);
+		expect(mockStatement.execute).toHaveBeenCalledWith('a');
+	});
+
 	it('converts a null JSON value to a bound null rather than undefined', async () => {
 		await node.execute.call(makeContext({ items: [{ json: { NAME: null } }] }));
 

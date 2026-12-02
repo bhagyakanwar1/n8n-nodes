@@ -156,6 +156,22 @@ describe('buildMergeQuery()', () => {
 		);
 	});
 
+	// Exasol stores '' as NULL, so an empty-string key duplicates rows the same way. Easy to hit:
+	// the Value field in "Map Each Column Below" mode defaults to ''.
+	it('rejects a row with an empty-string value in a conflict column', () => {
+		expect(() => buildMergeQuery('S', 'T', ['K', 'V'], ['K'], [['', 'x']])).toThrow(
+			/^Row 0 has no value for Conflict Column "K"\. .*NULL or empty-string Conflict Column value/,
+		);
+	});
+
+	it('does not reject a whitespace-only value in a conflict column', () => {
+		expect(() => buildMergeQuery('S', 'T', ['K', 'V'], ['K'], [[' ', 'x']])).not.toThrow();
+	});
+
+	it('does not reject an empty string in a non-conflict column', () => {
+		expect(() => buildMergeQuery('S', 'T', ['K', 'V'], ['K'], [['a', '']])).not.toThrow();
+	});
+
 	it('identifies which row and conflict column failed when several rows are batched', () => {
 		expect(() =>
 			buildMergeQuery(

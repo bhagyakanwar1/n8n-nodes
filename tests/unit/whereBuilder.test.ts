@@ -75,6 +75,77 @@ describe('buildWhereClause()', () => {
 		expect(result.params).toEqual([]);
 	});
 
+	// Exasol stores '' as NULL and `= NULL` is never true, so the comparison would match nothing.
+	it.each([
+		['an empty string', ''],
+		['null', null],
+	])('turns equals with %s into IS NULL', (_label, value) => {
+		const result = buildWhereClause([{ column: 'NAME', operator: 'equals', value }]);
+
+		expect(result.clause).toBe('WHERE "NAME" IS NULL');
+		expect(result.params).toEqual([]);
+	});
+
+	// The Value field defaults to '', so undefined only comes from an expression reading a field
+	// the item doesn't have — a mistake, rejected rather than rewritten or matching nothing.
+	it.each(['equals', 'notEquals', 'lessThan', 'like'] as const)(
+		'rejects an undefined value with %s',
+		(operator) => {
+			expect(() =>
+				buildWhereClause([{ column: 'ID', operator, value: undefined }]),
+			).toThrow(
+				/^Where condition on column "ID" has no value: its Value expression resolved to undefined, /,
+			);
+		},
+	);
+
+	it('names the column unescaped in the undefined-value error', () => {
+		expect(() =>
+			buildWhereClause([{ column: 'A"B', operator: 'equals', value: undefined }]),
+		).toThrow(/^Where condition on column "A"B" has no value: /);
+	});
+
+	it('accepts an undefined value with IS NULL / IS NOT NULL, which take none', () => {
+		const result = buildWhereClause([
+			{ column: 'A', operator: 'isNull' },
+			{ column: 'B', operator: 'isNotNull', value: undefined },
+		]);
+
+		expect(result.clause).toBe('WHERE "A" IS NULL AND "B" IS NOT NULL');
+	});
+
+	it('turns not equals with an empty string into IS NOT NULL', () => {
+		const result = buildWhereClause([{ column: 'NAME', operator: 'notEquals', value: '' }]);
+
+		expect(result.clause).toBe('WHERE "NAME" IS NOT NULL');
+		expect(result.params).toEqual([]);
+	});
+
+	it('keeps a whitespace-only value as a bound equals comparison', () => {
+		const result = buildWhereClause([{ column: 'NAME', operator: 'equals', value: ' ' }]);
+
+		expect(result.clause).toBe('WHERE "NAME" = ?');
+		expect(result.params).toEqual([' ']);
+	});
+
+	it('leaves other operators with an empty value unchanged', () => {
+		const result = buildWhereClause([{ column: 'NAME', operator: 'like', value: '' }]);
+
+		expect(result.clause).toBe('WHERE "NAME" LIKE ?');
+		expect(result.params).toEqual(['']);
+	});
+
+	it('keeps the bound params in order around a rewritten condition', () => {
+		const result = buildWhereClause([
+			{ column: 'A', operator: 'equals', value: 1 },
+			{ column: 'B', operator: 'equals', value: '' },
+			{ column: 'C', operator: 'equals', value: 3 },
+		]);
+
+		expect(result.clause).toBe('WHERE "A" = ? AND "B" IS NULL AND "C" = ?');
+		expect(result.params).toEqual([1, 3]);
+	});
+
 	it('joins multiple conditions with AND by default', () => {
 		const conditions: WhereCondition[] = [
 			{ column: 'A', operator: 'equals', value: 1 },
@@ -244,6 +315,21 @@ describe('buildWhereClauseLiteral()', () => {
 		const result = buildWhereClauseLiteral([{ column: 'NAME', operator: 'isNull' }]);
 
 		expect(result).toBe('WHERE "NAME" IS NULL');
+	});
+
+	it('rejects an undefined value', () => {
+		expect(() =>
+			buildWhereClauseLiteral([{ column: 'NAME', operator: 'equals', value: undefined }]),
+		).toThrow(/^Where condition on column "NAME" has no value: /);
+	});
+
+	it('turns equals / not equals with an empty string into IS NULL / IS NOT NULL', () => {
+		const result = buildWhereClauseLiteral([
+			{ column: 'A', operator: 'equals', value: '' },
+			{ column: 'B', operator: 'notEquals', value: null },
+		]);
+
+		expect(result).toBe('WHERE "A" IS NULL AND "B" IS NOT NULL');
 	});
 
 	it('joins multiple conditions with AND by default', () => {

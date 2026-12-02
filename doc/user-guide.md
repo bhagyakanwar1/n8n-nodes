@@ -19,7 +19,7 @@ The **Exasol API** credential holds the connection settings shared by all operat
 | Port | `8563` | Port for hosts that don't specify their own port in the connection string. |
 | User, Password | | Database login. |
 | Schema | | Default schema for queries (optional). |
-| Result Row Limit | `1000` | Maximum rows fetched per result set; `0` fetches all rows. |
+| Result Row Limit | `1000` | Maximum rows fetched per result set; `0` fetches all rows. Does not apply to the schema and table lists in the node editor. |
 | Validate Server Certificate | on | Accept only certificates from a trusted certificate authority that match the host name. See [Server certificates](#server-certificates). |
 | Connect Timeout (Seconds) | `20` | How long to wait for the connection to a single host before trying the next one, and separately for the login. `0` waits indefinitely. |
 
@@ -116,6 +116,10 @@ Structured `SELECT` built from a schema/table picker instead of raw SQL. Fields:
 - **Where** – repeatable list of `{ column, operator, value }` conditions, combined with a single
   AND/OR choice across all of them. Operators: equals, not equals, less/greater than (or equal),
   LIKE/NOT LIKE, REGEXP_LIKE/NOT REGEXP_LIKE, IS NULL/IS NOT NULL (the last two ignore the value).
+  Exasol stores an empty string as `NULL`, so equals/not equals with an empty (or `NULL`) value
+  becomes `IS NULL`/`IS NOT NULL` — the same in Update and Delete (see the warning under Update).
+  A value that resolves to `undefined` — typically an expression such as `{{ $json.id }}` reading
+  a field the item doesn't have — is rejected with an error, for every operator that takes a value.
   No conditions means no `WHERE` clause — every row is returned (subject to Limit).
 - **Sort** – repeatable list of `{ column, direction }` rules, applied in priority order.
 
@@ -129,6 +133,15 @@ rows are never echoed back. Fields:
   column list and every item's own values as its row, or **Map Each Column Below** to set an
   explicit column/value list (values support expressions, evaluated per item).
 
+> **Warning:** Insert and Upsert send all input items in one statement, and very large inputs
+> fail. Insert fails at around 120,000 values (items × columns, e.g. 12,000 items with 10 columns)
+> with `Maximum call stack size exceeded`; inside n8n the limit can be lower. Upsert fails at
+> around 20,000 items with 10 columns: the database closes the connection after about a minute
+> (`E-EDJS-36: Socket closed`). The exact limits depend on the data and the database. Nothing is
+> written when this happens. Until a future version lifts these limits, split large inputs with
+> n8n's **Loop Over Items** node into batches of a few thousand items, e.g. 5,000. Each batch is
+> then written separately, so a failing batch doesn't undo the batches before it.
+
 ### Update
 
 Issues one `UPDATE` statement per input item (unlike Insert, since one `WHERE` match can affect
@@ -138,11 +151,22 @@ several rows per item). Returns `{ affectedRows: N }`. Fields:
 - **Where** – same shape as Select Rows, but **required**: an item with no conditions is rejected
   rather than updating every row in the table.
 
+> **Warning:** In Update and Delete, an equals/not equals condition with an empty value matches
+> rows, it doesn't match nothing. Exasol stores an empty string as `NULL`, so the node turns
+> `column = ''` into `column IS NULL` and `column != ''` into `column IS NOT NULL`; the same
+> applies to a `null` value. A condition whose Value was left empty, or an expression such as
+> `{{ $json.id }}` that is empty or `null` for some items, therefore updates or deletes every row where the
+> column is `NULL` — or, with not equals, every row where it has a value, which can be most of the
+> table. If your input may contain empty values, filter those items out before this node (e.g.
+> with an **If** or **Filter** node), or use **Is Null**/**Is Not Null** explicitly when that is
+> what you mean.
+
 ### Delete
 
 Issues one `DELETE` statement per input item. No column mapping (there's no `SET` clause) — just
 the schema/table pickers and **Where**, required for the same reason as Update: an empty `Where`
-is rejected rather than deleting every row. Returns `{ affectedRows: N }`.
+is rejected rather than deleting every row. Returns `{ affectedRows: N }`. The warning about
+empty values under Update applies to Delete as well.
 
 Unlike Select Rows and Update, Delete's `Where` values are inlined as SQL literals rather than
 bound as `?` parameters — Exasol's prepared `DELETE` only accepts parameterized conditions of the
@@ -155,7 +179,7 @@ Select Rows' and Update's are.
 
 Batches every input item into a single generated `MERGE INTO ... USING (VALUES ...) ...`
 statement (one round-trip regardless of item count) — Exasol has no `INSERT ... ON CONFLICT`.
-Returns `{ affectedRows: N }`. Fields:
+Returns `{ affectedRows: N }`. Large inputs can fail; see the warning under Insert. Fields:
 
 - **Data Mode** / **Columns** – same Auto-Map / Map Each Column Below pattern as Insert.
 - **Conflict Columns** – which of the mapped columns identify an existing row. These form the
@@ -164,9 +188,11 @@ Returns `{ affectedRows: N }`. Fields:
 
 Two validation rules worth knowing before they surprise you at runtime:
 
-- A row with a `NULL`/missing value in a Conflict Column is **rejected** rather than silently
-  inserted as a duplicate. Exasol's `MERGE ON` clause only supports `=`, which never matches
-  `NULL`, so a `NULL` conflict value can't be matched safely at the SQL level.
+- A row with a `NULL`/missing or empty-string value in a Conflict Column is **rejected** rather
+  than silently inserted as a duplicate. Exasol's `MERGE ON` clause only supports `=`, which never
+  matches `NULL`, so a `NULL` conflict value can't be matched safely at the SQL level. Exasol stores
+  an empty string as `NULL`, so the same applies to `''` — the default of the Value field in
+  **Map Each Column Below** mode.
 - Two or more rows in the same batch sharing the same Conflict Column value(s) are also
   **rejected** up front, before the statement runs. `MERGE` only matches source rows against the
   target table, never against each other, so without this check an in-batch duplicate would either
