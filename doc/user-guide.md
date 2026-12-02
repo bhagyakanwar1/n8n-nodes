@@ -233,17 +233,30 @@ or dates in your own SQL use these formats.
 
 > **Limitation:** An Execute Query with **Parameters** can't carry these formats itself. Outside
 > **Transaction** mode, it uses them only if a query without Parameters ran before it in the same
-> execution, and the database's own formats otherwise. On a database configured with e.g. a decimal
-> comma or `DD.MM.YYYY` dates, as is common in Germany and elsewhere in continental Europe, the
-> Parameters are then read in those formats: `2025-01-15` fails for a `DATE`, `15.01.2025` works,
-> and `1.5` fails for a `DECIMAL` while `1,5` works. To get the same formats in every case, use
-> **Transaction** mode, or convert the values explicitly in your SQL, e.g.
-> `TO_DATE(?, 'YYYY-MM-DD')`.
+> execution, and the database's own formats otherwise, so the same Parameter value can be read
+> differently from one execution to the next.
+>
+> If your database uses a decimal comma or a date format other than `YYYY-MM-DD`, as is common in
+> Germany and elsewhere in continental Europe — or if you're not sure — convert Parameters
+> explicitly in your SQL, with a format that doesn't depend on the session, and pass the values in
+> that format:
+>
+> | Column type | SQL | Parameter value |
+> |---|---|---|
+> | `DECIMAL`, `DOUBLE` | `TO_NUMBER(?, '999999999.999999')` | `1.5` |
+> | `DATE` | `TO_DATE(?, 'YYYY-MM-DD')` | `2025-01-15` |
+> | `TIMESTAMP` | `TO_TIMESTAMP(?, 'YYYY-MM-DD HH24:MI:SS')` | `2025-01-15 10:00:00` |
+>
+> The number format needs at least as many digits before and after the `.` as your values have;
+> a longer value fails with `invalid character value for cast`. Use `.` in it, not `D`: `D` stands
+> for the session's decimal separator, so on a database with a decimal comma
+> `TO_NUMBER('1.5', '999999D99')` silently returns `15`.
 
 Execute Query binds its **Parameters** as given, and Exasol rejects a parameter whose type doesn't
 match the column's, e.g. text compared with a `DOUBLE` column (`getDouble: JSON value is not a
-double.`). Cast the parameter in the SQL instead, e.g. `WHERE price = CAST(? AS DOUBLE)`. A
-parameter inside `CAST` must be text: the Value field sends text, but an expression may resolve to
+double.`). Cast the parameter in the SQL instead, e.g. `WHERE price = CAST(? AS DOUBLE)`, or, on a
+database with other formats, convert it as shown above, e.g. `WHERE price = TO_NUMBER(?, '…')`. A
+parameter inside `CAST` or `TO_NUMBER` must be text: the Value field sends text, but an expression may resolve to
 a number, so convert it, e.g. `{{ String($json.price) }}`.
 
 ## Schema Explorer operations
