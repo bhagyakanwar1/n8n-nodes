@@ -134,10 +134,8 @@ rows are never echoed back. Fields:
   explicit column/value list (values support expressions, evaluated per item).
 
 > **Warning:** Insert and Upsert send all input items in one statement, and very large inputs
-> fail. Insert fails at around 120,000 values (items × columns, e.g. 12,000 items with 10 columns)
-> with `Maximum call stack size exceeded`; inside n8n the limit can be lower. Upsert fails at
-> around 20,000 items with 10 columns: the database closes the connection after about a minute
-> (`E-EDJS-36: Socket closed`). The exact limits depend on the data and the database. Nothing is
+> fail. Both fail at around 20,000 items with 10 columns: the database closes the connection after
+> about a minute (`E-EDJS-36: Socket closed`). The exact limits depend on the data and the database. Nothing is
 > written when this happens. Until a future version lifts these limits, split large inputs with
 > n8n's **Loop Over Items** node into batches of a few thousand items, e.g. 5,000. Each batch is
 > then written separately, so a failing batch doesn't undo the batches before it.
@@ -168,13 +166,6 @@ the schema/table pickers and **Where**, required for the same reason as Update: 
 is rejected rather than deleting every row. Returns `{ affectedRows: N }`. The warning about
 empty values under Update applies to Delete as well.
 
-Unlike Select Rows and Update, Delete's `Where` values are inlined as SQL literals rather than
-bound as `?` parameters — Exasol's prepared `DELETE` only accepts parameterized conditions of the
-exact shape `<column> = ?`, ANDed together; anything else (a different operator, or an `OR`
-combinator) is rejected server-side. This is invisible in the UI — every operator on the Where
-field still works — but it means Delete's WHERE values are never sent as bound parameters the way
-Select Rows' and Update's are.
-
 ### Create or Update (Upsert)
 
 Batches every input item into a single generated `MERGE INTO ... USING (VALUES ...) ...`
@@ -199,8 +190,61 @@ Two validation rules worth knowing before they surprise you at runtime:
   raise an opaque database error or silently insert two rows instead of one — rejecting it early
   turns both possible outcomes into one clear, actionable error instead.
 
-Like Delete, row values are inlined as SQL literals rather than bound `?` parameters (Exasol's
-prepared-statement support rejects a `VALUES(?, ?)` list used as a MERGE source).
+> **Note:** A `CHAR` column doesn't work as a Conflict Column: Exasol never matches the padded
+> `CHAR` value against the incoming value, so every run inserts the rows again instead of updating
+> them. Use a `VARCHAR` or numeric column as Conflict Column.
+
+### Values and column types
+
+Select Rows, Insert, Update, Delete and Upsert write every value into the statement as quoted
+text, and Exasol converts it to the type of the column it is written to or compared with. So the text a Value field sends works
+for any column type — `1.5` for a `DOUBLE`, `true` for a `BOOLEAN`, `2025-01-15` for a `DATE`,
+`2025-01-15 10:00:00` for a `TIMESTAMP` — and so do numbers and booleans from the input JSON or an
+expression:
+
+- A `VARCHAR` or `CHAR` column is compared as text: `5` matches `'5'`, not `'05'` or `'5.0'`. A
+  numeric column is compared as a number: `10` is greater than `9`.
+- A number written to a `VARCHAR` column is stored as its JavaScript text, e.g. `12345`; very
+  large or small numbers in exponent notation, e.g. `1e+21`. A boolean is written as `TRUE` or
+  `FALSE`, which also works for a numeric column (`1`/`0`). In Upsert, this only applies when the
+  field holds a boolean or no value in every item; if some item has text in that field instead,
+  booleans are sent as the text `TRUE`/`FALSE`, which a numeric column doesn't accept.
+- A date from an expression such as `{{ $now }}` or `{{ $today }}` is sent as a timestamp
+  (`YYYY-MM-DD HH:MM:SS.FFF`) in its own time zone, the workflow's, so it is stored as n8n shows
+  it. A JavaScript `Date` is sent in UTC. Date text from the input JSON is sent unchanged, and
+  Exasol only accepts its own format: `2025-01-15T10:00:00Z` fails against a `TIMESTAMP` column.
+- A nested object or array is rejected. To store one as JSON text, convert it in an expression,
+  e.g. `{{ JSON.stringify($json.meta) }}`.
+- A value Exasol can't convert fails with Exasol's error, e.g. `invalid character value for cast`
+  for `abc` in a `DOUBLE` column.
+
+The node sends Exasol's default number and date formats with every statement, so that values
+convert the same on every database:
+
+| Setting | Value |
+|---|---|
+| `NLS_NUMERIC_CHARACTERS` | `.,` (`.` as decimal separator, `,` as group separator) |
+| `NLS_DATE_FORMAT` | `YYYY-MM-DD` |
+| `NLS_TIMESTAMP_FORMAT` | `YYYY-MM-DD HH24:MI:SS.FF6` |
+
+On a database configured with other formats, e.g. a decimal comma or `DD.MM.YYYY` dates, this also
+applies to Execute Query: `DATE` and `TIMESTAMP` results, `TO_CHAR()`, and text converted to numbers
+or dates in your own SQL use these formats.
+
+> **Limitation:** An Execute Query with **Parameters** can't carry these formats itself. Outside
+> **Transaction** mode, it uses them only if a query without Parameters ran before it in the same
+> execution, and the database's own formats otherwise. On a database configured with e.g. a decimal
+> comma or `DD.MM.YYYY` dates, as is common in Germany and elsewhere in continental Europe, the
+> Parameters are then read in those formats: `2025-01-15` fails for a `DATE`, `15.01.2025` works,
+> and `1.5` fails for a `DECIMAL` while `1,5` works. To get the same formats in every case, use
+> **Transaction** mode, or convert the values explicitly in your SQL, e.g.
+> `TO_DATE(?, 'YYYY-MM-DD')`.
+
+Execute Query binds its **Parameters** as given, and Exasol rejects a parameter whose type doesn't
+match the column's, e.g. text compared with a `DOUBLE` column (`getDouble: JSON value is not a
+double.`). Cast the parameter in the SQL instead, e.g. `WHERE price = CAST(? AS DOUBLE)`. A
+parameter inside `CAST` must be text: the Value field sends text, but an expression may resolve to
+a number, so convert it, e.g. `{{ String($json.price) }}`.
 
 ## Schema Explorer operations
 

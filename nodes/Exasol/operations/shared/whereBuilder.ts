@@ -1,8 +1,10 @@
 import type { IExecuteFunctions } from 'n8n-workflow';
 
+import { quoteLiteral } from './sqlValues';
+
 /**
  * Comparison operators exposed by the "Where" fixed-collection field used by Select Rows,
- * and (in later PRs) Update and Delete. Values match the `value`s of the "Operator" dropdown
+ * Update and Delete. Values match the `value`s of the "Operator" dropdown
  * in each operation's description.ts.
  */
 export type WhereOperator =
@@ -27,13 +29,6 @@ export interface WhereCondition {
 	column: string;
 	operator: WhereOperator;
 	value?: unknown;
-}
-
-export interface WhereClauseResult {
-	/** SQL fragment starting with "WHERE", or "" when no conditions were given. */
-	clause: string;
-	/** Bound values, in the same left-to-right order as the ? placeholders in `clause`. */
-	params: unknown[];
 }
 
 const OPERATOR_SQL: Record<WhereOperator, string> = {
@@ -69,7 +64,7 @@ const KNOWN_OPERATORS: ReadonlySet<string> = new Set(Object.keys(OPERATOR_SQL));
  * multipleValues returns { conditions: [...] }, or {} when no rows have been added.
  *
  * Shared by every operation that filters rows with a "Where" collection (Select Rows, Update,
- * and — in later PRs — Delete).
+ * and Delete).
  *
  * @param context - execute context, used to read the node parameter for this item
  * @param itemIndex - index of the input item being processed
@@ -96,48 +91,6 @@ export function quoteIdentifier(identifier: string): string {
 	// Sonar prefers String#replaceAll here, but tsconfig.json targets es2019 without the ES2021
 	// lib, so replaceAll isn't available; the /g regex below is functionally equivalent.
 	return `"${identifier.replace(/"/g, '""')}"`; // NOSONAR
-}
-
-/**
- * Renders a JS value as an inline SQL literal, for statements that cannot bind it as a `?`
- * parameter (see buildWhereClauseLiteral() below for why Delete needs this, and mergeBuilder.ts
- * for why Upsert does too). Strings are single-quoted with embedded quotes doubled — the same
- * escaping technique quoteIdentifier() uses for identifiers, applied here to values instead, so a
- * user-supplied value can't break out of the quotes to inject arbitrary SQL. A Date (e.g. from a
- * JSON field an upstream node materialized as an actual Date instance, or a Value/Column
- * expression like ={{ new Date() }}) is rendered as an Exasol-literal timestamp string rather
- * than falling into the generic stringify path below — `String(date)` produces JS's verbose
- * locale-formatted form (e.g. "Wed Jan 15 2025 ..."), which Exasol can't parse as a TIMESTAMP.
- * Anything else that isn't a string/number/boolean/nullish (e.g. a plain object or array, which
- * the "Value" field can produce via an n8n expression) is stringified and quoted the same way as
- * a string, rather than left as `[object Object]` unquoted.
- */
-export function quoteLiteral(value: unknown): string {
-	if (value === null || value === undefined) {
-		return 'NULL';
-	}
-	if (typeof value === 'boolean') {
-		return value ? 'TRUE' : 'FALSE';
-	}
-	if (typeof value === 'number') {
-		if (!Number.isFinite(value)) {
-			throw new TypeError(`Cannot inline a non-finite number as a SQL literal: ${value}`);
-		}
-		return String(value);
-	}
-	if (value instanceof Date) {
-		if (Number.isNaN(value.getTime())) {
-			throw new TypeError('Cannot inline an invalid Date as a SQL literal.');
-		}
-		// toISOString() is always "YYYY-MM-DDTHH:mm:ss.sssZ" (24 chars, UTC) — reslicing around the
-		// "T" and dropping the "Z" gives Exasol's default TIMESTAMP literal format
-		// ("YYYY-MM-DD HH24:MI:SS.FF3"), which Exasol implicitly casts against a TIMESTAMP/DATE
-		// column the same way it would a manually typed literal.
-		const iso = value.toISOString();
-		return `'${iso.slice(0, 10)} ${iso.slice(11, 23)}'`;
-	}
-	// NOSONAR: same /g-regex-instead-of-replaceAll rationale as quoteIdentifier() above.
-	return `'${String(value).replace(/'/g, "''")}'`; // NOSONAR
 }
 
 /**
@@ -187,18 +140,14 @@ function nullSafeOperator(condition: WhereCondition): WhereOperator {
 }
 
 /**
- * Builds one `"column" OP <value>` fragment per condition (or `"column" OP` for IS NULL / IS NOT
- * NULL, which take no value) — the piece shared by both buildWhereClause() (bind-parameter
- * values) and buildWhereClauseLiteral() (inline-literal values). `renderValue` supplies the
- * OP's right-hand side and is the only difference between the two callers.
+ * Builds one `"column" OP '<value>'` fragment per condition (or `"column" OP` for IS NULL / IS
+ * NOT NULL, which take no value), for buildWhereClause().
  *
  * @throws Error when a condition's operator is outside the known allow-list, its column is empty,
- *   or its value is undefined (see nullSafeOperator())
+ *   or its value is undefined (see nullSafeOperator()); TypeError when its value can't be converted
+ *   (see toSqlText())
  */
-function buildConditionFragments(
-	conditions: WhereCondition[],
-	renderValue: (value: unknown) => string,
-): string[] {
+function buildConditionFragments(conditions: WhereCondition[]): string[] {
 	return conditions.map((condition) => {
 		if (!KNOWN_OPERATORS.has(condition.operator)) {
 			throw new Error(`Invalid Where operator: ${JSON.stringify(condition.operator)}.`);
@@ -218,59 +167,28 @@ function buildConditionFragments(
 		if (NULLARY_OPERATORS.has(operator)) {
 			return `${column} ${operatorSql}`;
 		}
-		return `${column} ${operatorSql} ${renderValue(condition.value)}`;
+		return `${column} ${operatorSql} ${quoteLiteral(condition.value, condition.column)}`;
 	});
 }
 
 /**
- * Builds a parameterized WHERE clause from the "Where" fixed-collection parameter. Each
- * condition becomes `"column" OP ?` (or `"column" OP` for IS NULL / IS NOT NULL, which take no
- * value), joined by `combinator`.
+ * Builds a WHERE clause from the "Where" fixed-collection parameter. Each condition becomes
+ * `"column" OP '<value>'` (or `"column" OP` for IS NULL / IS NOT NULL, which take no value), joined
+ * by `combinator`. Values are inlined as quoted text literals via quoteLiteral(), which Exasol
+ * converts to the column's type — see sqlValues.ts for why they aren't bound as `?` parameters.
+ * For Delete, prepared statements aren't an option anyway: Exasol's prepared DELETE only accepts
+ * conditions of the exact shape `<column> = ?`, ANDed together, which would rule out most of the
+ * Operator dropdown and the OR combinator.
  *
- * Used by Select Rows and Update, both of which run their statement via prepare() + bound
- * parameters. Delete cannot use this — see buildWhereClauseLiteral() below.
- *
- * @param conditions - one entry per "Where" row; an empty array yields no WHERE clause at all
- * @param combinator - how multiple conditions combine; irrelevant when fewer than two are given
- * @returns clause — SQL fragment starting with "WHERE", or "" when `conditions` is empty
- * @returns params — bound values in the same order as the ? placeholders in `clause`
- */
-export function buildWhereClause(
-	conditions: WhereCondition[],
-	combinator: unknown = 'AND',
-): WhereClauseResult {
-	if (conditions.length === 0) {
-		return { clause: '', params: [] };
-	}
-	validateCombinator(combinator);
-
-	const params: unknown[] = [];
-	const fragments = buildConditionFragments(conditions, (value) => {
-		params.push(value);
-		return '?';
-	});
-	const separator = ` ${combinator} `;
-	return { clause: `WHERE ${fragments.join(separator)}`, params };
-}
-
-/**
- * Builds a WHERE clause with values inlined as SQL literals (via quoteLiteral()) instead of
- * bound `?` placeholders.
- *
- * Exasol's *prepared* DELETE statement only accepts parameterized conditions of the exact shape
- * `<column> = ?` (ANDed together) — anything else, including `>`/`LIKE`/`!=` or an `OR`
- * combinator, is rejected server-side ("Feature not supported: Prepared DELETE with
- * parameterized condition other than <column name> = ? or unsupported type"). That restriction
- * is specific to DELETE — it doesn't apply to UPDATE or SELECT — and it would silently break
- * most of the operator dropdown on the "Where" field (shared with Select Rows and Update) if
- * Delete also bound its WHERE values as `?` through a prepared statement. Delete therefore
- * inlines its WHERE values as literals and runs the statement unprepared, via driver.query().
+ * Shared by Select Rows, Update and Delete.
  *
  * @param conditions - one entry per "Where" row; an empty array yields no WHERE clause at all
  * @param combinator - how multiple conditions combine; irrelevant when fewer than two are given
  * @returns SQL fragment starting with "WHERE", or "" when `conditions` is empty
+ * @throws Error/TypeError when a condition is invalid or its value can't be converted (see
+ *   toSqlText())
  */
-export function buildWhereClauseLiteral(
+export function buildWhereClause(
 	conditions: WhereCondition[],
 	combinator: unknown = 'AND',
 ): string {
@@ -279,7 +197,7 @@ export function buildWhereClauseLiteral(
 	}
 	validateCombinator(combinator);
 
-	const fragments = buildConditionFragments(conditions, quoteLiteral);
+	const fragments = buildConditionFragments(conditions);
 	const separator = ` ${combinator} `;
 	return `WHERE ${fragments.join(separator)}`;
 }

@@ -69,10 +69,9 @@ export function readColumns(
 }
 
 /**
- * Builds one row of bound values, in the same column order returned by readColumns(). Missing
- * values (a key absent from an item's JSON, or a column with no matching mapping row) become
- * null rather than undefined — the Exasol driver binds null as SQL NULL, not as a missing
- * placeholder.
+ * Builds one row of values, in the same column order returned by readColumns(). Missing values (a
+ * key absent from an item's JSON, or a column with no matching mapping row) become null, written
+ * as SQL NULL.
  *
  * @param context - execute context, used to read the node parameter for this item
  * @param dataMode - either 'autoMapInputData' or 'defineBelow'

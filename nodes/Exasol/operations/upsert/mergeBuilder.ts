@@ -1,5 +1,6 @@
 import { findUnknownColumns } from '../shared/columnMappings';
-import { quoteIdentifier, quoteLiteral } from '../shared/whereBuilder';
+import { NULL_TEXT_LITERAL, quoteLiteral } from '../shared/sqlValues';
+import { quoteIdentifier } from '../shared/whereBuilder';
 
 /**
  * Validates conflictColumns against `columns` and returns the columns to update on a match —
@@ -87,10 +88,11 @@ function assertNoNullConflictValues(
  * Rejecting the batch up front, before it reaches the database, turns both outcomes into one
  * clear, actionable error instead.
  *
- * Rows are compared by their conflict-column values rendered via `quoteLiteral()` — the same
- * literal text that would end up in the `VALUES` list — so two rows only count as duplicates if
- * they'd produce byte-for-byte identical SQL, matching exactly what Exasol itself would see as
- * the same source value.
+ * Rows are compared by their conflict-column values rendered via `valuesLiteral()` — the same
+ * literal text that ends up in the `VALUES` list — so two rows only count as duplicates if
+ * they'd produce byte-for-byte identical SQL. Since every value is rendered as text, the number
+ * `5` and the string `'5'` count as duplicates; `'5'` and `'05'` don't, even though Exasol would
+ * match both against the same row of a numeric column.
  *
  * @throws Error naming the row indexes and the shared conflict-column values, when two or more
  *   rows share the same combination of conflict-column values
@@ -99,13 +101,16 @@ function assertNoDuplicateConflictValues(
 	matchColumnIndexes: number[],
 	matchColumns: string[],
 	rows: unknown[][],
+	booleanColumns: boolean[],
 ): void {
 	// JSON.stringify() of the per-row literals array is used as the Map key rather than a plain
 	// joined string, so no separator character needs to be chosen — a chosen separator could, in
 	// principle, also appear inside a literal and make two different value combinations collide.
 	const rowsByKey = new Map<string, { literals: string[]; rowIndexes: number[] }>();
 	rows.forEach((row, rowIndex) => {
-		const literals = matchColumnIndexes.map((columnIndex) => quoteLiteral(row[columnIndex]));
+		const literals = matchColumnIndexes.map((columnIndex, i) =>
+			valuesLiteral(row[columnIndex], matchColumns[i], rowIndex, booleanColumns[columnIndex]),
+		);
 		const key = JSON.stringify(literals);
 		const entry = rowsByKey.get(key) ?? { literals, rowIndexes: [] };
 		entry.rowIndexes.push(rowIndex);
@@ -127,17 +132,54 @@ function assertNoDuplicateConflictValues(
 }
 
 /**
+ * Returns whether column `columnIndex` holds only booleans and NULLs, with at least one boolean.
+ * See valuesLiteral() for why such a column is rendered differently.
+ */
+function isBooleanColumn(rows: unknown[][], columnIndex: number): boolean {
+	const values = rows.map((row) => row[columnIndex]);
+	return (
+		values.some((value) => typeof value === 'boolean') &&
+		values.every((value) => value === null || value === undefined || typeof value === 'boolean')
+	);
+}
+
+/**
+ * Renders one value of the `VALUES` list. Unlike an INSERT, a `VALUES` derived table needs one
+ * type per column across all rows: Exasol rejects a column mixing the keyword TRUE with text or a
+ * VARCHAR-typed NULL ("Unallowed type combination in tupel"). So:
+ *
+ * - In a column of only booleans and NULLs, booleans are the TRUE/FALSE keywords and NULL is plain
+ *   NULL, as quoteLiteral() renders them. The keywords also convert to a numeric column (1/0).
+ * - In any other column, every value is text: a boolean becomes `'TRUE'`/`'FALSE'` — the same text
+ *   Insert and Update store in a VARCHAR column; it doesn't convert to a numeric column — and NULL is
+ *   typed as VARCHAR (NULL_TEXT_LITERAL), so that a column that is NULL in every row can still be
+ *   written to a DATE or TIMESTAMP column — see NULL_TEXT_LITERAL.
+ *
+ * @param booleanColumn - whether the value's column is a boolean column (see isBooleanColumn())
+ */
+function valuesLiteral(
+	value: unknown,
+	column: string,
+	rowIndex: number,
+	booleanColumn: boolean,
+): string {
+	if (booleanColumn) return quoteLiteral(value, column, rowIndex);
+	if (typeof value === 'boolean') return value ? "'TRUE'" : "'FALSE'";
+	const literal = quoteLiteral(value, column, rowIndex);
+	return literal === 'NULL' ? NULL_TEXT_LITERAL : literal;
+}
+
+/**
  * Builds a batched `MERGE INTO ... USING (VALUES ...) ...` statement that upserts every row in
  * one round-trip. Exasol has no `INSERT ... ON CONFLICT` / `ON DUPLICATE KEY UPDATE`, so an
  * upsert has to be expressed as a three-part MERGE instead: a `VALUES`-derived table supplying
  * one row per input item, an `ON` clause matching that table to the target by the conflict
  * columns, and a `WHEN MATCHED` / `WHEN NOT MATCHED` pair choosing UPDATE vs INSERT per row.
  *
- * Row values are inlined as SQL literals (via quoteLiteral(), the same helper
- * buildWhereClauseLiteral() uses for Delete) rather than bound as `?` parameters: Exasol's
- * prepared-statement support rejects a `VALUES(?, ?)` placeholder list used as a MERGE source —
- * `prepare()` fails outright — the same kind of restriction that already rules out a prepared
- * DELETE with a non-trivial WHERE (see buildWhereClauseLiteral()'s comment). The derived table's
+ * Row values are inlined as quoted text literals (via quoteLiteral(), like every other operation),
+ * which Exasol converts to each target column's type (see sqlValues.ts). Exasol couldn't prepare
+ * this statement with parameters anyway: it rejects a `VALUES(?, ?)` placeholder list used as a
+ * MERGE source. The derived table's
  * correlation name is `src`, not the more obvious `source` — Exasol's grammar treats `source` as
  * reserved in this position and rejects it with a syntax error.
  *
@@ -153,6 +195,7 @@ function assertNoDuplicateConflictValues(
  *   column (see
  *   assertNoNullConflictValues()), or when two or more rows share the same combination of
  *   conflict-column values (see assertNoDuplicateConflictValues())
+ * @throws TypeError when a row value can't be converted (see toSqlText())
  */
 export function buildMergeQuery(
 	schema: string,
@@ -165,10 +208,18 @@ export function buildMergeQuery(
 	const matchColumns = conflictColumns as string[];
 	assertNoNullConflictValues(columns, matchColumns, rows);
 	const matchColumnIndexes = matchColumns.map((column) => columns.indexOf(column));
-	assertNoDuplicateConflictValues(matchColumnIndexes, matchColumns, rows);
+	const booleanColumns = columns.map((_, c) => isBooleanColumn(rows, c));
+	assertNoDuplicateConflictValues(matchColumnIndexes, matchColumns, rows, booleanColumns);
 
 	const srcColumnList = columns.map(quoteIdentifier).join(', ');
-	const values = rows.map((row) => `(${row.map(quoteLiteral).join(', ')})`).join(',\n         ');
+	const values = rows
+		.map(
+			(row, rowIndex) =>
+				`(${row
+					.map((value, c) => valuesLiteral(value, columns[c], rowIndex, booleanColumns[c]))
+					.join(', ')})`,
+		)
+		.join(',\n         ');
 
 	const onClause = matchColumns
 		.map((column) => `target.${quoteIdentifier(column)} = src.${quoteIdentifier(column)}`)

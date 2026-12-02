@@ -4,9 +4,10 @@ import { NodeOperationError } from 'n8n-workflow';
 import type { ExasolDriver } from '@exasol/exasol-driver-ts';
 
 import {
+	queryForError,
 	runQuery,
 	runRawStatement,
-	runStatement,
+	SESSION_FORMATS,
 } from '../../nodes/Exasol/operations/shared/statementRunner';
 
 // Builds the SQLResponse<SQLQueriesResponse> shape returned by both driver.query(..., 'raw') and
@@ -50,130 +51,77 @@ function rowCountResult(rowCount: number) {
 	};
 }
 
-describe('runStatement()', () => {
-	let mockStatement: MockStatement;
-	let mockDriver: { prepare: jest.Mock };
-
-	beforeEach(() => {
-		mockStatement = {
-			execute: jest.fn().mockResolvedValue(rowCountResult(1)),
-			close: jest.fn().mockResolvedValue(undefined),
-		};
-		mockDriver = { prepare: jest.fn().mockResolvedValue(mockStatement) };
-	});
-
-	it('prepares the query and returns the rowCount from a successful response', async () => {
-		mockStatement.execute.mockResolvedValue(rowCountResult(3));
-
-		const affectedRows = await runStatement(
-			mockDriver as unknown as ExasolDriver,
-			'INSERT INTO "S"."T" ("C") VALUES (?)',
-			[1],
-			'Statement failed',
-		);
-
-		expect(mockDriver.prepare).toHaveBeenCalledWith('INSERT INTO "S"."T" ("C") VALUES (?)');
-		expect(mockStatement.execute).toHaveBeenCalledWith(1);
-		expect(affectedRows).toBe(3);
-	});
-
-	it('falls back to zero affected rows when rowCount is missing from the response', async () => {
-		mockStatement.execute.mockResolvedValue({ status: 'ok', responseData: { results: [{}] } });
-
-		const affectedRows = await runStatement(
-			mockDriver as unknown as ExasolDriver,
-			'UPDATE "S"."T" SET "C" = ?',
-			[1],
-			'Statement failed',
-		);
-
-		expect(affectedRows).toBe(0);
-	});
-
-	it('falls back to zero affected rows when the results array is empty', async () => {
-		mockStatement.execute.mockResolvedValue({ status: 'ok', responseData: { results: [] } });
-
-		const affectedRows = await runStatement(
-			mockDriver as unknown as ExasolDriver,
-			'UPDATE "S"."T" SET "C" = ?',
-			[1],
-			'Statement failed',
-		);
-
-		expect(affectedRows).toBe(0);
-	});
-
-	it('falls back to zero affected rows when results is missing from responseData', async () => {
-		mockStatement.execute.mockResolvedValue({ status: 'ok', responseData: {} });
-
-		const affectedRows = await runStatement(
-			mockDriver as unknown as ExasolDriver,
-			'UPDATE "S"."T" SET "C" = ?',
-			[1],
-			'Statement failed',
-		);
-
-		expect(affectedRows).toBe(0);
-	});
-
-	it('throws the failure message when responseData is missing entirely', async () => {
-		mockStatement.execute.mockResolvedValue({ status: 'ok' });
-
-		await expect(
-			runStatement(
-				mockDriver as unknown as ExasolDriver,
-				'UPDATE "S"."T" SET "C" = ?',
-				[1],
-				'Statement failed',
-			),
-		).rejects.toThrow('Statement failed');
-	});
-
-	it('throws the exception text when the response status is an error', async () => {
-		mockStatement.execute.mockResolvedValue({
-			status: 'error',
-			exception: { text: 'column not found' },
+describe('SESSION_FORMATS', () => {
+	it("holds Exasol's default number and date formats", () => {
+		expect(SESSION_FORMATS).toEqual({
+			numericCharacters: '.,',
+			dateFormat: 'YYYY-MM-DD',
+			datetimeFormat: 'YYYY-MM-DD HH24:MI:SS.FF6',
 		});
+	});
+});
 
-		await expect(
-			runStatement(mockDriver as unknown as ExasolDriver, 'SELECT 1', [], 'Statement failed'),
-		).rejects.toThrow('column not found');
+describe('queryForError()', () => {
+	// The operations inline their values into the statement; error messages must not carry them.
+	it('replaces every text literal with ?, including one with an escaped quote', () => {
+		expect(
+			queryForError(`UPDATE "S"."T" SET "N" = 'it''s', "D" = '2025-01-15' WHERE "ID" = '1'`),
+		).toBe(`UPDATE "S"."T" SET "N" = ?, "D" = ? WHERE "ID" = ?`);
 	});
 
-	it('falls back to the provided failure message when the error response has no exception text', async () => {
-		mockStatement.execute.mockResolvedValue({ status: 'error' });
-
-		await expect(
-			runStatement(mockDriver as unknown as ExasolDriver, 'SELECT 1', [], 'Statement failed'),
-		).rejects.toThrow('Statement failed');
+	it('replaces the TRUE/FALSE keywords with ?, but keeps IS NULL and NULL', () => {
+		expect(
+			queryForError(`UPDATE "S"."T" SET "B" = TRUE, "N" = NULL WHERE "F" = FALSE AND "C" IS NULL`),
+		).toBe(`UPDATE "S"."T" SET "B" = ?, "N" = NULL WHERE "F" = ? AND "C" IS NULL`);
 	});
 
-	it('closes the prepared statement after a successful execution', async () => {
-		await runStatement(mockDriver as unknown as ExasolDriver, 'SELECT 1', [], 'Statement failed');
-
-		expect(mockStatement.close).toHaveBeenCalledTimes(1);
-	});
-
-	it('closes the prepared statement even when execution fails', async () => {
-		mockStatement.execute.mockRejectedValue(new Error('boom'));
-
-		await expect(
-			runStatement(mockDriver as unknown as ExasolDriver, 'SELECT 1', [], 'Statement failed'),
-		).rejects.toThrow('boom');
-		expect(mockStatement.close).toHaveBeenCalledTimes(1);
-	});
-
-	it('swallows a close() failure so it does not mask the original result', async () => {
-		mockStatement.close.mockRejectedValue(new Error('close failed'));
-
-		const affectedRows = await runStatement(
-			mockDriver as unknown as ExasolDriver,
-			'SELECT 1',
-			[],
-			'Statement failed',
+	it('keeps quoted identifiers, even with a quote or a keyword inside', () => {
+		expect(queryForError(`DELETE FROM "S"."O'Brien" WHERE "TRUE" = 'x' OR "A""B" LIKE '%y%'`)).toBe(
+			`DELETE FROM "S"."O'Brien" WHERE "TRUE" = ? OR "A""B" LIKE ?`,
 		);
+	});
 
-		expect(affectedRows).toBe(1);
+	it('keeps a single-row VALUES list', () => {
+		expect(queryForError(`INSERT INTO "S"."T" ("ID", "N") VALUES ('1', NULL)`)).toBe(
+			`INSERT INTO "S"."T" ("ID", "N") VALUES (?, NULL)`,
+		);
+	});
+
+	// A batch of any size becomes one short message.
+	it("shortens a batched Insert's VALUES list to its first row and the number of rows", () => {
+		const rows = Array.from({ length: 5000 }, (_, i) => `('${i}', 'name ${i}', TRUE)`).join(', ');
+
+		expect(queryForError(`INSERT INTO "S"."T" ("ID", "N", "B") VALUES ${rows}`)).toBe(
+			`INSERT INTO "S"."T" ("ID", "N", "B") VALUES (?, ?, ?), … (5000 rows)`,
+		);
+	});
+
+	it("shortens an Upsert's VALUES list and its VARCHAR-typed NULLs, keeping the rest", () => {
+		const merge =
+			'MERGE INTO "S"."T" target\n' +
+			'USING (\n' +
+			"  VALUES ('1', CAST(NULL AS VARCHAR(2000000))),\n" +
+			"         ('2', 'b')\n" +
+			') src("ID", "N")\n' +
+			'ON target."ID" = src."ID"\n' +
+			'WHEN NOT MATCHED THEN\n' +
+			'  INSERT ("ID", "N") VALUES (src."ID", src."N")';
+
+		expect(queryForError(merge)).toBe(
+			'MERGE INTO "S"."T" target\n' +
+				'USING (\n' +
+				'  VALUES (?, NULL), … (2 rows)\n' +
+				') src("ID", "N")\n' +
+				'ON target."ID" = src."ID"\n' +
+				'WHEN NOT MATCHED THEN\n' +
+				'  INSERT ("ID", "N") VALUES (src."ID", src."N")',
+		);
+	});
+
+	it('masks the rest of the statement after an unterminated text literal', () => {
+		expect(queryForError(`SELECT * FROM "S"."T" WHERE "A" = 'abc`)).toBe(
+			`SELECT * FROM "S"."T" WHERE "A" = ?`,
+		);
 	});
 });
 
@@ -195,7 +143,7 @@ describe('runRawStatement()', () => {
 
 		expect(mockDriver.query).toHaveBeenCalledWith(
 			'DELETE FROM "S"."T" WHERE "ID" = 1',
-			undefined,
+			SESSION_FORMATS,
 			undefined,
 			'raw',
 		);
@@ -302,7 +250,7 @@ describe('runQuery()', () => {
 
 		const rows = await runQuery(context, mockDriver as unknown as ExasolDriver, 'SELECT * FROM T', [], 0);
 
-		expect(mockDriver.query).toHaveBeenCalledWith('SELECT * FROM T', undefined, undefined, 'raw');
+		expect(mockDriver.query).toHaveBeenCalledWith('SELECT * FROM T', SESSION_FORMATS, undefined, 'raw');
 		expect(mockDriver.prepare).not.toHaveBeenCalled();
 		expect(rows).toEqual([{ ID: 1 }, { ID: 2 }]);
 	});

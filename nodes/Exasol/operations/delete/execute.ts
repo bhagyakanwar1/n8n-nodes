@@ -3,23 +3,18 @@ import { NodeOperationError } from 'n8n-workflow';
 
 import type { ExasolDriver } from '@exasol/exasol-driver-ts';
 
-import { runRawStatement } from '../shared/statementRunner';
+import { queryForError, runRawStatement } from '../shared/statementRunner';
 import { requireNonEmpty } from '../shared/validation';
-import {
-	buildWhereClauseLiteral,
-	quoteIdentifier,
-	readWhereConditions,
-} from '../shared/whereBuilder';
+import { buildWhereClause, quoteIdentifier, readWhereConditions } from '../shared/whereBuilder';
 
 /**
- * Assembles `DELETE FROM "schema"."table" WHERE ...`, with WHERE values inlined as SQL literals
- * (see buildWhereClauseLiteral() in whereBuilder.ts for why Delete can't bind them as `?`
- * parameters the way Select Rows and Update do). The WHERE clause is guaranteed non-empty by the
- * caller (see execute() below) before this is called.
+ * Assembles `DELETE FROM "schema"."table" WHERE ...`, with WHERE values inlined as quoted text
+ * literals (see buildWhereClause() in whereBuilder.ts). The WHERE clause is guaranteed non-empty
+ * by the caller (see execute() below) before this is called.
  *
  * @param schema - schema containing the table to delete from
  * @param table - table to delete from
- * @param whereClause - WHERE clause fragment produced by buildWhereClauseLiteral(), including the WHERE keyword
+ * @param whereClause - WHERE clause fragment produced by buildWhereClause(), including the WHERE keyword
  * @returns the full DELETE statement text
  */
 function buildDeleteQuery(schema: string, table: string, whereClause: string): string {
@@ -57,10 +52,7 @@ async function processItem(
 	);
 
 	const combineConditions = context.getNodeParameter('combineConditions', itemIndex, 'AND');
-	const whereClause = buildWhereClauseLiteral(
-		readWhereConditions(context, itemIndex),
-		combineConditions,
-	);
+	const whereClause = buildWhereClause(readWhereConditions(context, itemIndex), combineConditions);
 	if (!whereClause) {
 		throw new NodeOperationError(
 			context.getNode(),
@@ -80,7 +72,7 @@ async function processItem(
 		// insert/execute.ts.
 		throw new NodeOperationError(
 			context.getNode(),
-			`${(error as Error).message} (query: ${query})`,
+			`${(error as Error).message} (query: ${queryForError(query)})`,
 			{ itemIndex },
 		);
 	}

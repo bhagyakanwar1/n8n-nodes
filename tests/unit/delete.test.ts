@@ -6,6 +6,7 @@ import { NodeOperationError } from 'n8n-workflow';
 import { rowCountResult, setupMockDriver, type MockDriver } from './testHelpers/mockDriver';
 import { itValidatesSchemaAndTable } from './testHelpers/schemaTableValidation';
 import { Exasol } from '../../nodes/Exasol/Exasol.node';
+import { SESSION_FORMATS } from '../../nodes/Exasol/operations/shared/statementRunner';
 
 describe('Delete operation', () => {
 	let node: Exasol;
@@ -83,8 +84,8 @@ describe('Delete operation', () => {
 		);
 
 		expect(mockDriver.query).toHaveBeenCalledWith(
-			'DELETE FROM "MY_SCHEMA"."MY_TABLE" WHERE "ID" = 1',
-			undefined,
+			`DELETE FROM "MY_SCHEMA"."MY_TABLE" WHERE "ID" = '1'`,
+			SESSION_FORMATS,
 			undefined,
 			'raw',
 		);
@@ -108,15 +109,15 @@ describe('Delete operation', () => {
 		expect(mockDriver.query).toHaveBeenCalledTimes(2);
 		expect(mockDriver.query).toHaveBeenNthCalledWith(
 			1,
-			'DELETE FROM "MY_SCHEMA"."MY_TABLE" WHERE "ID" = 1',
-			undefined,
+			`DELETE FROM "MY_SCHEMA"."MY_TABLE" WHERE "ID" = '1'`,
+			SESSION_FORMATS,
 			undefined,
 			'raw',
 		);
 		expect(mockDriver.query).toHaveBeenNthCalledWith(
 			2,
-			'DELETE FROM "MY_SCHEMA"."MY_TABLE" WHERE "ID" = 2',
-			undefined,
+			`DELETE FROM "MY_SCHEMA"."MY_TABLE" WHERE "ID" = '2'`,
+			SESSION_FORMATS,
 			undefined,
 			'raw',
 		);
@@ -142,8 +143,8 @@ describe('Delete operation', () => {
 		);
 
 		expect(mockDriver.query).toHaveBeenCalledWith(
-			`DELETE FROM "MY_SCHEMA"."MY_TABLE" WHERE "A" = 1 OR "B" LIKE '%x%'`,
-			undefined,
+			`DELETE FROM "MY_SCHEMA"."MY_TABLE" WHERE "A" = '1' OR "B" LIKE '%x%'`,
+			SESSION_FORMATS,
 			undefined,
 			'raw',
 		);
@@ -156,7 +157,7 @@ describe('Delete operation', () => {
 
 		expect(mockDriver.query).toHaveBeenCalledWith(
 			'DELETE FROM "MY_SCHEMA"."MY_TABLE" WHERE "NAME" IS NULL',
-			undefined,
+			SESSION_FORMATS,
 			undefined,
 			'raw',
 		);
@@ -171,7 +172,7 @@ describe('Delete operation', () => {
 
 		expect(mockDriver.query).toHaveBeenCalledWith(
 			`DELETE FROM "MY_SCHEMA"."MY_TABLE" WHERE "NAME" = 'O''Brien'`,
-			undefined,
+			SESSION_FORMATS,
 			undefined,
 			'raw',
 		);
@@ -186,7 +187,7 @@ describe('Delete operation', () => {
 
 		expect(mockDriver.query).toHaveBeenCalledWith(
 			'DELETE FROM "MY_SCHEMA"."MY_TABLE" WHERE "NAME" IS NULL',
-			undefined,
+			SESSION_FORMATS,
 			undefined,
 			'raw',
 		);
@@ -201,7 +202,7 @@ describe('Delete operation', () => {
 
 		expect(mockDriver.query).toHaveBeenCalledWith(
 			'DELETE FROM "MY_SCHEMA"."MY_TABLE" WHERE "NAME" IS NULL',
-			undefined,
+			SESSION_FORMATS,
 			undefined,
 			'raw',
 		);
@@ -276,7 +277,7 @@ describe('Delete operation', () => {
 		const [[item]] = await node.execute.call(ctx);
 
 		expect(item.json).toEqual({
-			error: 'Delete failed (query: DELETE FROM "MY_SCHEMA"."MY_TABLE" WHERE "ID" = 1)',
+			error: `Delete failed (query: DELETE FROM "MY_SCHEMA"."MY_TABLE" WHERE "ID" = ?)`,
 		});
 	});
 
@@ -298,7 +299,7 @@ describe('Delete operation', () => {
 		const [[item]] = await node.execute.call(ctx);
 
 		expect(item.json).toEqual({
-			error: 'connection reset (query: DELETE FROM "S"."T" WHERE "ID" = 1)',
+			error: `connection reset (query: DELETE FROM "S"."T" WHERE "ID" = ?)`,
 		});
 	});
 
@@ -347,8 +348,8 @@ describe('Delete operation', () => {
 		assertNotExecuted: () => expect(mockDriver.query).not.toHaveBeenCalled(),
 		assertTrimmedSqlExecuted: () =>
 			expect(mockDriver.query).toHaveBeenCalledWith(
-				'DELETE FROM "MY_SCHEMA"."MY_TABLE" WHERE "ID" = 1',
-				undefined,
+				`DELETE FROM "MY_SCHEMA"."MY_TABLE" WHERE "ID" = '1'`,
+				SESSION_FORMATS,
 				undefined,
 				'raw',
 			),

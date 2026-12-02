@@ -3,23 +3,19 @@ import { NodeOperationError } from 'n8n-workflow';
 
 // Must be imported before Exasol.node below: this module calls jest.mock('@exasol/exasol-driver-ts'),
 // which only replaces the driver for modules required afterwards in this file's require order.
-import {
-	rowCountResult,
-	setupMockDriver,
-	type MockDriver,
-	type MockStatement,
-} from './testHelpers/mockDriver';
+import { rowCountResult, setupMockDriver, type MockDriver } from './testHelpers/mockDriver';
 import { itValidatesSchemaAndTable } from './testHelpers/schemaTableValidation';
 import { Exasol } from '../../nodes/Exasol/Exasol.node';
+import { SESSION_FORMATS } from '../../nodes/Exasol/operations/shared/statementRunner';
 
 describe('Update operation', () => {
 	let node: Exasol;
 	let mockDriver: MockDriver;
-	let mockStatement: MockStatement;
 
 	beforeEach(() => {
 		node = new Exasol();
-		({ mockDriver, mockStatement } = setupMockDriver());
+		({ mockDriver } = setupMockDriver());
+		mockDriver.query.mockResolvedValue(rowCountResult(0));
 	});
 
 	afterEach(() => {
@@ -91,7 +87,7 @@ describe('Update operation', () => {
 	// ── Auto-Map Input Data ─────────────────────────────────────────────────────
 
 	it('builds an UPDATE from the item JSON keys (autoMapInputData)', async () => {
-		mockStatement.execute.mockResolvedValue(rowCountResult(1));
+		mockDriver.query.mockResolvedValue(rowCountResult(1));
 
 		const [result] = await node.execute.call(
 			makeContext({
@@ -100,15 +96,17 @@ describe('Update operation', () => {
 			}),
 		);
 
-		expect(mockDriver.prepare).toHaveBeenCalledWith(
-			'UPDATE "MY_SCHEMA"."MY_TABLE" SET "NAME" = ? WHERE "ID" = ?',
+		expect(mockDriver.query).toHaveBeenCalledWith(
+			`UPDATE "MY_SCHEMA"."MY_TABLE" SET "NAME" = 'a' WHERE "ID" = '1'`,
+			SESSION_FORMATS,
+			undefined,
+			'raw',
 		);
-		expect(mockStatement.execute).toHaveBeenCalledWith('a', 1);
 		expect(result).toEqual([{ json: { affectedRows: 1 }, pairedItem: { item: 0 } }]);
 	});
 
 	it('runs one UPDATE per input item, with independent SET values and WHERE conditions', async () => {
-		mockStatement.execute.mockResolvedValue(rowCountResult(1));
+		mockDriver.query.mockResolvedValue(rowCountResult(1));
 
 		const itemsWhere: WhereConditions[] = [
 			{ conditions: [{ column: 'ID', operator: 'equals', value: 1 }] },
@@ -121,13 +119,21 @@ describe('Update operation', () => {
 			}),
 		);
 
-		expect(mockDriver.prepare).toHaveBeenCalledTimes(2);
-		expect(mockDriver.prepare).toHaveBeenNthCalledWith(
+		expect(mockDriver.query).toHaveBeenCalledTimes(2);
+		expect(mockDriver.query).toHaveBeenNthCalledWith(
 			1,
-			'UPDATE "MY_SCHEMA"."MY_TABLE" SET "NAME" = ? WHERE "ID" = ?',
+			`UPDATE "MY_SCHEMA"."MY_TABLE" SET "NAME" = 'a' WHERE "ID" = '1'`,
+			SESSION_FORMATS,
+			undefined,
+			'raw',
 		);
-		expect(mockStatement.execute).toHaveBeenNthCalledWith(1, 'a', 1);
-		expect(mockStatement.execute).toHaveBeenNthCalledWith(2, 'b', 2);
+		expect(mockDriver.query).toHaveBeenNthCalledWith(
+			2,
+			`UPDATE "MY_SCHEMA"."MY_TABLE" SET "NAME" = 'b' WHERE "ID" = '2'`,
+			SESSION_FORMATS,
+			undefined,
+			'raw',
+		);
 		expect(result).toEqual([
 			{ json: { affectedRows: 1 }, pairedItem: { item: 0 } },
 			{ json: { affectedRows: 1 }, pairedItem: { item: 1 } },
@@ -135,7 +141,7 @@ describe('Update operation', () => {
 	});
 
 	it('turns a Where equals with an empty string into IS NULL, with no bound WHERE value', async () => {
-		mockStatement.execute.mockResolvedValue(rowCountResult(1));
+		mockDriver.query.mockResolvedValue(rowCountResult(1));
 
 		await node.execute.call(
 			makeContext({
@@ -144,22 +150,29 @@ describe('Update operation', () => {
 			}),
 		);
 
-		expect(mockDriver.prepare).toHaveBeenCalledWith(
-			'UPDATE "MY_SCHEMA"."MY_TABLE" SET "NAME" = ? WHERE "ID" IS NULL',
+		expect(mockDriver.query).toHaveBeenCalledWith(
+			`UPDATE "MY_SCHEMA"."MY_TABLE" SET "NAME" = 'a' WHERE "ID" IS NULL`,
+			SESSION_FORMATS,
+			undefined,
+			'raw',
 		);
-		expect(mockStatement.execute).toHaveBeenCalledWith('a');
 	});
 
-	it('converts a null JSON value to a bound null rather than undefined', async () => {
+	it('writes a null JSON value as NULL', async () => {
 		await node.execute.call(makeContext({ items: [{ json: { NAME: null } }] }));
 
-		expect(mockStatement.execute).toHaveBeenCalledWith(null, 1);
+		expect(mockDriver.query).toHaveBeenCalledWith(
+			`UPDATE "MY_SCHEMA"."MY_TABLE" SET "NAME" = NULL WHERE "ID" = '1'`,
+			SESSION_FORMATS,
+			undefined,
+			'raw',
+		);
 	});
 
 	// ── Map Each Column Below (defineBelow) ─────────────────────────────────────
 
 	it('builds an UPDATE from the Columns collection (defineBelow)', async () => {
-		mockStatement.execute.mockResolvedValue(rowCountResult(1));
+		mockDriver.query.mockResolvedValue(rowCountResult(1));
 
 		const [result] = await node.execute.call(
 			makeContext({
@@ -168,10 +181,12 @@ describe('Update operation', () => {
 			}),
 		);
 
-		expect(mockDriver.prepare).toHaveBeenCalledWith(
-			'UPDATE "MY_SCHEMA"."MY_TABLE" SET "NAME" = ? WHERE "ID" = ?',
+		expect(mockDriver.query).toHaveBeenCalledWith(
+			`UPDATE "MY_SCHEMA"."MY_TABLE" SET "NAME" = 'z' WHERE "ID" = '1'`,
+			SESSION_FORMATS,
+			undefined,
+			'raw',
 		);
-		expect(mockStatement.execute).toHaveBeenCalledWith('z', 1);
 		expect(result).toEqual([{ json: { affectedRows: 1 }, pairedItem: { item: 0 } }]);
 	});
 
@@ -188,10 +203,12 @@ describe('Update operation', () => {
 			}),
 		);
 
-		expect(mockDriver.prepare).toHaveBeenCalledWith(
-			'UPDATE "MY_SCHEMA"."MY_TABLE" SET "NAME" = ?, "ALTITUDE" = ? WHERE "ID" = ?',
+		expect(mockDriver.query).toHaveBeenCalledWith(
+			`UPDATE "MY_SCHEMA"."MY_TABLE" SET "NAME" = 'z', "ALTITUDE" = '100' WHERE "ID" = '1'`,
+			SESSION_FORMATS,
+			undefined,
+			'raw',
 		);
-		expect(mockStatement.execute).toHaveBeenCalledWith('z', 100, 1);
 	});
 
 	it('uses null for a mapping row with no Value set (defineBelow)', async () => {
@@ -202,7 +219,12 @@ describe('Update operation', () => {
 			}),
 		);
 
-		expect(mockStatement.execute).toHaveBeenCalledWith(null, 1);
+		expect(mockDriver.query).toHaveBeenCalledWith(
+			`UPDATE "MY_SCHEMA"."MY_TABLE" SET "NAME" = NULL WHERE "ID" = '1'`,
+			SESSION_FORMATS,
+			undefined,
+			'raw',
+		);
 	});
 
 	it('throws NodeOperationError for an empty column name in the Columns collection', async () => {
@@ -217,7 +239,7 @@ describe('Update operation', () => {
 		expect((thrown as NodeOperationError).message).toContain(
 			'Column name must be a non-empty string.',
 		);
-		expect(mockDriver.prepare).not.toHaveBeenCalled();
+		expect(mockDriver.query).not.toHaveBeenCalled();
 	});
 
 	it('throws NodeOperationError for an undefined column name in the Columns collection', async () => {
@@ -281,10 +303,12 @@ describe('Update operation', () => {
 			}),
 		);
 
-		expect(mockDriver.prepare).toHaveBeenCalledWith(
-			'UPDATE "MY_SCHEMA"."MY_TABLE" SET "NAME" = ? WHERE "A" = ? OR "B" LIKE ?',
+		expect(mockDriver.query).toHaveBeenCalledWith(
+			`UPDATE "MY_SCHEMA"."MY_TABLE" SET "NAME" = 'a' WHERE "A" = '1' OR "B" LIKE '%x%'`,
+			SESSION_FORMATS,
+			undefined,
+			'raw',
 		);
-		expect(mockStatement.execute).toHaveBeenCalledWith('a', 1, '%x%');
 	});
 
 	it('supports IS NULL, which binds no value', async () => {
@@ -292,10 +316,12 @@ describe('Update operation', () => {
 			makeContext({ where: { conditions: [{ column: 'NAME', operator: 'isNull' }] } }),
 		);
 
-		expect(mockDriver.prepare).toHaveBeenCalledWith(
-			'UPDATE "MY_SCHEMA"."MY_TABLE" SET "NAME" = ? WHERE "NAME" IS NULL',
+		expect(mockDriver.query).toHaveBeenCalledWith(
+			`UPDATE "MY_SCHEMA"."MY_TABLE" SET "NAME" = 'a' WHERE "NAME" IS NULL`,
+			SESSION_FORMATS,
+			undefined,
+			'raw',
 		);
-		expect(mockStatement.execute).toHaveBeenCalledWith('a');
 	});
 
 	it('throws NodeOperationError instead of interpolating an invalid Combine Conditions value', async () => {
@@ -313,7 +339,7 @@ describe('Update operation', () => {
 
 		expect(thrown).toBeInstanceOf(NodeOperationError);
 		expect((thrown as NodeOperationError).message).toContain('Invalid Where combinator');
-		expect(mockDriver.prepare).not.toHaveBeenCalled();
+		expect(mockDriver.query).not.toHaveBeenCalled();
 	});
 
 	it('throws NodeOperationError for a WHERE operator outside the known allow-list', async () => {
@@ -336,7 +362,7 @@ describe('Update operation', () => {
 
 		expect(thrown).toBeInstanceOf(NodeOperationError);
 		expect((thrown as NodeOperationError).message).toContain('Where conditions are required');
-		expect(mockDriver.prepare).not.toHaveBeenCalled();
+		expect(mockDriver.query).not.toHaveBeenCalled();
 	});
 
 	it('stores the empty-Where error in json when continueOnFail is true', async () => {
@@ -349,26 +375,40 @@ describe('Update operation', () => {
 		});
 	});
 
-	// ── Statement lifecycle ──────────────────────────────────────────────────────
+	// ── Value conversion ─────────────────────────────────────────────────────────
 
-	it('closes the prepared statement after execution', async () => {
-		await node.execute.call(makeContext());
+	it('inlines SET and WHERE values of any type as quoted text literals', async () => {
+		await node.execute.call(
+			makeContext({
+				items: [{ json: { F: 1.5, B: false, S: "it's" } }],
+				where: { conditions: [{ column: 'TS', operator: 'lessThan', value: new Date('2025-01-15T10:00:00.000Z') }] },
+			}),
+		);
 
-		expect(mockStatement.close).toHaveBeenCalledTimes(1);
+		expect(mockDriver.query).toHaveBeenCalledWith(
+			`UPDATE "MY_SCHEMA"."MY_TABLE" SET "F" = '1.5', "B" = FALSE, "S" = 'it''s' WHERE "TS" < '2025-01-15 10:00:00.000'`,
+			SESSION_FORMATS,
+			undefined,
+			'raw',
+		);
 	});
 
-	it('closes the prepared statement even when execution fails', async () => {
-		mockStatement.execute.mockRejectedValue(new Error('boom'));
+	it('rejects a nested object in a SET value, naming the column, without querying', async () => {
+		const thrown = await node.execute
+			.call(makeContext({ items: [{ json: { META: { a: 1 } } }] }))
+			.catch((e) => e);
 
-		await expect(node.execute.call(makeContext())).rejects.toThrow();
-
-		expect(mockStatement.close).toHaveBeenCalledTimes(1);
+		expect(thrown).toBeInstanceOf(NodeOperationError);
+		expect((thrown as NodeOperationError).message).toMatch(
+			/^Value for column "META" is of type object, which can't be written to a column as is\./,
+		);
+		expect(mockDriver.query).not.toHaveBeenCalled();
 	});
 
 	// ── Error handling ───────────────────────────────────────────────────────────
 
 	it('throws NodeOperationError when the driver reports status: error', async () => {
-		mockStatement.execute.mockResolvedValue({
+		mockDriver.query.mockResolvedValue({
 			status: 'error',
 			exception: { sqlCode: 'E-1', text: 'not a table' },
 		});
@@ -377,18 +417,18 @@ describe('Update operation', () => {
 	});
 
 	it('uses a fallback message when the error response has no exception details', async () => {
-		mockStatement.execute.mockResolvedValue({ status: 'error', exception: undefined });
+		mockDriver.query.mockResolvedValue({ status: 'error', exception: undefined });
 
 		const ctx = makeContext({ continueOnFail: true });
 		const [[item]] = await node.execute.call(ctx);
 
 		expect(item.json).toEqual({
-			error: 'Update failed (query: UPDATE "MY_SCHEMA"."MY_TABLE" SET "NAME" = ? WHERE "ID" = ?)',
+			error: `Update failed (query: UPDATE "MY_SCHEMA"."MY_TABLE" SET "NAME" = ? WHERE "ID" = ?)`,
 		});
 	});
 
 	it('defaults affectedRows to 0 when the response has no rowCount', async () => {
-		mockStatement.execute.mockResolvedValue({
+		mockDriver.query.mockResolvedValue({
 			status: 'ok',
 			responseData: { numResults: 1, results: [{ resultType: 'rowCount' }] },
 		});
@@ -399,18 +439,18 @@ describe('Update operation', () => {
 	});
 
 	it('includes the executed SQL query in the error message', async () => {
-		mockStatement.execute.mockRejectedValue(new Error('connection reset'));
+		mockDriver.query.mockRejectedValue(new Error('connection reset'));
 
 		const ctx = makeContext({ schema: 'S', table: 'T', continueOnFail: true });
 		const [[item]] = await node.execute.call(ctx);
 
 		expect(item.json).toEqual({
-			error: 'connection reset (query: UPDATE "S"."T" SET "NAME" = ? WHERE "ID" = ?)',
+			error: `connection reset (query: UPDATE "S"."T" SET "NAME" = ? WHERE "ID" = ?)`,
 		});
 	});
 
 	it('continues processing later items after an earlier one fails with continueOnFail', async () => {
-		mockStatement.execute
+		mockDriver.query
 			.mockRejectedValueOnce(new Error('first fails'))
 			.mockResolvedValueOnce(rowCountResult(1));
 
@@ -425,7 +465,7 @@ describe('Update operation', () => {
 	});
 
 	it('sets pairedItem on error output when continueOnFail is true', async () => {
-		mockStatement.execute.mockRejectedValue(new Error('bad update'));
+		mockDriver.query.mockRejectedValue(new Error('bad update'));
 
 		const ctx = makeContext({
 			items: [{ json: { NAME: 'a' } }, { json: { NAME: 'b' } }],
@@ -439,7 +479,7 @@ describe('Update operation', () => {
 	});
 
 	it('throws NodeOperationError when continueOnFail is false', async () => {
-		mockStatement.execute.mockRejectedValue(new Error('bad update'));
+		mockDriver.query.mockRejectedValue(new Error('bad update'));
 
 		await expect(node.execute.call(makeContext({ continueOnFail: false }))).rejects.toBeInstanceOf(
 			NodeOperationError,
@@ -451,10 +491,13 @@ describe('Update operation', () => {
 	itValidatesSchemaAndTable({
 		execute: (ctx) => node.execute.call(ctx),
 		makeContext,
-		assertNotExecuted: () => expect(mockDriver.prepare).not.toHaveBeenCalled(),
+		assertNotExecuted: () => expect(mockDriver.query).not.toHaveBeenCalled(),
 		assertTrimmedSqlExecuted: () =>
-			expect(mockDriver.prepare).toHaveBeenCalledWith(
-				'UPDATE "MY_SCHEMA"."MY_TABLE" SET "NAME" = ? WHERE "ID" = ?',
+			expect(mockDriver.query).toHaveBeenCalledWith(
+				`UPDATE "MY_SCHEMA"."MY_TABLE" SET "NAME" = 'a' WHERE "ID" = '1'`,
+				SESSION_FORMATS,
+				undefined,
+				'raw',
 			),
 	});
 });
