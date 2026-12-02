@@ -24,7 +24,7 @@
 		"release": "n8n-node release",
 		"prepublishOnly": "n8n-node prerelease",
 		"test": "jest --selectProjects unit",
-		"itest": "jest --selectProjects itest --passWithNoTests",
+		"itest": "jest --selectProjects itest --runInBand",
 		"test:all": "jest"
 	},
 	"files": [
@@ -40,23 +40,26 @@
 		]
 	},
 	"dependencies": {
-		"@exasol/exasol-driver-ts": "^0.4.1",
-		"ws": "^8.21.0"
+		"@exasol/exasol-driver-ts": "^0.9.0",
+		"ws": "^8.23.1"
 	},
 	"devDependencies": {
-		"@n8n/node-cli": "*",
+		"@n8n/node-cli": "^1.5.0",
 		"@types/jest": "^30.0.0",
 		"@types/ws": "^8.18.1",
 		"eslint": "9.39.4",
 		"jest": "^30.0.0",
 		"n8n-workflow": ">=2.0.0",
 		"prettier": "3.8.3",
-		"release-it": "^20.2.1",
+		"release-it": "^21.1.3",
 		"testcontainers": "^12.0.4",
 		"ts-jest": "^29.4.0",
 		"typescript": "5.9.3"
 	},
 	"peerDependencies": {
 		"n8n-workflow": "*"
+	},
+	"overrides": {
+		"qs": "^6.16.2"
 	}
 }

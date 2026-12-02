@@ -7,7 +7,7 @@ describe('buildMergeQuery()', () => {
 		expect(query).toBe(
 			'MERGE INTO "MY_SCHEMA"."ITEMS" target\n' +
 				'USING (\n' +
-				"  VALUES (1, 'a')\n" +
+				"  VALUES ('1', 'a')\n" +
 				') src("ID", "NAME")\n' +
 				'ON target."ID" = src."ID"\n' +
 				'WHEN MATCHED THEN\n' +
@@ -30,7 +30,7 @@ describe('buildMergeQuery()', () => {
 			],
 		);
 
-		expect(query).toContain("VALUES (1, 'a'),\n         (2, 'b'),\n         (3, 'c')");
+		expect(query).toContain("VALUES ('1', 'a'),\n         ('2', 'b'),\n         ('3', 'c')");
 	});
 
 	it('ANDs multiple conflict columns together in the ON clause', () => {
@@ -74,25 +74,71 @@ describe('buildMergeQuery()', () => {
 	});
 
 	// ── Row value literals ───────────────────────────────────────────────────────
-	// Values are inlined via quoteLiteral() (see whereBuilder.test.ts for that helper's own
+	// Values are inlined via quoteLiteral() (see sqlValues.test.ts for that helper's own
 	// coverage) rather than bound as `?` parameters — Exasol's prepare() rejects a MERGE whose
 	// VALUES-derived source uses placeholders, the same restriction Delete already works around.
 
-	it('inlines a null value as the NULL literal', () => {
+	// Every value is quoted text, which Exasol converts to the target column's type. Unquoted, a
+	// number made Exasol compare a VARCHAR conflict column as a number, matching '05' and '5.0'.
+	it('inlines a number as quoted text and a boolean as a keyword', () => {
+		const query = buildMergeQuery('S', 'T', ['ID', 'PRICE', 'ACTIVE'], ['ID'], [[1, 2.5, true]]);
+
+		expect(query).toContain("VALUES ('1', '2.5', TRUE)");
+	});
+
+	// A VALUES column needs one type across rows: TRUE next to text or a VARCHAR-typed NULL fails.
+	it('keeps plain NULL next to boolean keywords in a column of only booleans and NULLs', () => {
+		const query = buildMergeQuery('S', 'T', ['ID', 'ACTIVE'], ['ID'], [[1, true], [2, null]]);
+
+		expect(query).toContain("VALUES ('1', TRUE),\n         ('2', NULL)");
+	});
+
+	it('renders a boolean as text in a column that also holds text', () => {
+		const query = buildMergeQuery('S', 'T', ['ID', 'V'], ['ID'], [[1, false], [2, 'x'], [3, null]]);
+
+		expect(query).toContain(
+			"VALUES ('1', 'FALSE'),\n         ('2', 'x'),\n         ('3', CAST(NULL AS VARCHAR(2000000)))",
+		);
+	});
+
+	// In a mixed column, true and 'TRUE' are the same VALUES text, so they are duplicates.
+	it('treats a boolean and its text as duplicates in a conflict column that also holds text', () => {
+		expect(() =>
+			buildMergeQuery('S', 'T', ['ID', 'N'], ['ID'], [[true, 'a'], ['TRUE', 'b']]),
+		).toThrow(/^Rows 0, 1 all have the same Conflict Column value\(s\) \(ID = 'TRUE'\)\./);
+	});
+
+	// Typed as VARCHAR: Exasol types a VALUES column that is NULL in every row as BOOLEAN, which
+	// can't be written to a DATE or TIMESTAMP column.
+	it('inlines a null value as a NULL typed as VARCHAR', () => {
 		const query = buildMergeQuery('S', 'T', ['ID', 'NAME'], ['ID'], [[1, null]]);
 
-		expect(query).toContain('VALUES (1, NULL)');
+		expect(query).toContain("VALUES ('1', CAST(NULL AS VARCHAR(2000000)))");
+	});
+
+	it('rejects an object value, naming the column and row', () => {
+		expect(() =>
+			buildMergeQuery(
+				'S',
+				'T',
+				['ID', 'META'],
+				['ID'],
+				[
+					[1, 'a'],
+					[2, { a: 1 }],
+				],
+			),
+		).toThrow(/^Value for column "META" in row 1 is of type object, /);
 	});
 
 	it('escapes an embedded single quote in a string value', () => {
 		const query = buildMergeQuery('S', 'T', ['ID', 'NAME'], ['ID'], [[1, "O'Brien"]]);
 
-		expect(query).toContain("VALUES (1, 'O''Brien')");
+		expect(query).toContain("VALUES ('1', 'O''Brien')");
 	});
 
 	// A JS Date (e.g. from an upstream node's JSON, or a ={{ new Date() }} expression) must render
-	// as an Exasol timestamp literal, not quoteLiteral()'s generic String(value) stringification —
-	// see whereBuilder.test.ts's quoteLiteral() suite for the full behavior this delegates to.
+	// as an Exasol timestamp literal, not String(date)'s locale form — see sqlValues.test.ts.
 	it('inlines a Date value as an Exasol timestamp literal', () => {
 		const query = buildMergeQuery(
 			'S',
@@ -102,7 +148,7 @@ describe('buildMergeQuery()', () => {
 			[[1, new Date('2024-01-15T10:30:00.123Z')]],
 		);
 
-		expect(query).toContain("VALUES (1, '2024-01-15 10:30:00.123')");
+		expect(query).toContain("VALUES ('1', '2024-01-15 10:30:00.123')");
 	});
 
 	// ── Validation ───────────────────────────────────────────────────────────────
@@ -156,6 +202,22 @@ describe('buildMergeQuery()', () => {
 		);
 	});
 
+	// Exasol stores '' as NULL, so an empty-string key duplicates rows the same way. Easy to hit:
+	// the Value field in "Map Each Column Below" mode defaults to ''.
+	it('rejects a row with an empty-string value in a conflict column', () => {
+		expect(() => buildMergeQuery('S', 'T', ['K', 'V'], ['K'], [['', 'x']])).toThrow(
+			/^Row 0 has no value for Conflict Column "K"\. .*NULL or empty-string Conflict Column value/,
+		);
+	});
+
+	it('does not reject a whitespace-only value in a conflict column', () => {
+		expect(() => buildMergeQuery('S', 'T', ['K', 'V'], ['K'], [[' ', 'x']])).not.toThrow();
+	});
+
+	it('does not reject an empty string in a non-conflict column', () => {
+		expect(() => buildMergeQuery('S', 'T', ['K', 'V'], ['K'], [['a', '']])).not.toThrow();
+	});
+
 	it('identifies which row and conflict column failed when several rows are batched', () => {
 		expect(() =>
 			buildMergeQuery(
@@ -194,7 +256,7 @@ describe('buildMergeQuery()', () => {
 					[1, 'b'],
 				],
 			),
-		).toThrow(/Rows 0, 1 all have the same Conflict Column value\(s\) \(ID = 1\)/);
+		).toThrow(/Rows 0, 1 all have the same Conflict Column value\(s\) \(ID = '1'\)/);
 	});
 
 	it('rejects three rows sharing the same conflict-column value, naming every row', () => {
@@ -210,7 +272,7 @@ describe('buildMergeQuery()', () => {
 					[1, 'c'],
 				],
 			),
-		).toThrow(/Rows 0, 2 all have the same Conflict Column value\(s\) \(ID = 1\)/);
+		).toThrow(/Rows 0, 2 all have the same Conflict Column value\(s\) \(ID = '1'\)/);
 	});
 
 	it('rejects duplicate rows only when every conflict column matches', () => {
@@ -240,10 +302,13 @@ describe('buildMergeQuery()', () => {
 					[1, 1, 'b'],
 				],
 			),
-		).toThrow(/Rows 0, 1 all have the same Conflict Column value\(s\) \(TENANT_ID = 1, ID = 1\)/);
+		).toThrow(
+			/Rows 0, 1 all have the same Conflict Column value\(s\) \(TENANT_ID = '1', ID = '1'\)/,
+		);
 	});
 
-	it('does not treat different-typed conflict values as duplicates', () => {
+	// Both are sent as the text '1', so they match the same target row.
+	it('treats a number and the same number as a string as duplicates', () => {
 		expect(() =>
 			buildMergeQuery(
 				'S',
@@ -253,6 +318,23 @@ describe('buildMergeQuery()', () => {
 				[
 					[1, 'a'],
 					['1', 'b'],
+				],
+			),
+		).toThrow(/^Rows 0, 1 all have the same Conflict Column value\(s\) \(ID = '1'\)\./);
+	});
+
+	// Different text, so not detected — even though Exasol matches both against the same row of a
+	// numeric column. Documents the limit of the text comparison.
+	it('does not treat differently written numbers as duplicates', () => {
+		expect(() =>
+			buildMergeQuery(
+				'S',
+				'T',
+				['ID', 'NAME'],
+				['ID'],
+				[
+					['5', 'a'],
+					['05', 'b'],
 				],
 			),
 		).not.toThrow();

@@ -1,9 +1,10 @@
 import { randomUUID } from 'crypto';
+import { connect as tlsConnect } from 'tls';
 
-import type { IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
+import type { IExecuteFunctions, ILoadOptionsFunctions, INodeExecutionData } from 'n8n-workflow';
 
 import { ExasolDriver } from '@exasol/exasol-driver-ts';
-import type { ExaWebsocket } from '@exasol/exasol-driver-ts';
+import type { ExaWebsocket, WebsocketOptions } from '@exasol/exasol-driver-ts';
 import WebSocket from 'ws';
 
 import type { StartedTestContainer } from 'testcontainers';
@@ -18,6 +19,11 @@ export interface ContainerCredentials {
 	port: number;
 	user: string;
 	password: string;
+	/**
+	 * Always false: exasol/docker-db uses a self-signed TLS certificate, which the default
+	 * validation rejects (E-EDJS-49). connection.itest.ts covers the validating modes.
+	 */
+	validateServerCertificate: boolean;
 }
 
 /**
@@ -31,7 +37,25 @@ export function getContainerCredentials(container: StartedTestContainer): Contai
 		port: container.getMappedPort(8563),
 		user: DOCKER_DB_USER,
 		password: DOCKER_DB_PASSWORD,
+		validateServerCertificate: false,
 	};
+}
+
+/**
+ * Reads the SHA-256 fingerprint of the server's TLS certificate, in the format an Exasol
+ * connection string expects (64 hex characters, no colons). Equivalent to
+ * `openssl s_client … | openssl x509 -fingerprint -sha256`.
+ */
+export async function getServerFingerprint(host: string, port: number): Promise<string> {
+	return new Promise((resolve, reject) => {
+		// Validation is off only to read the certificate; no data is sent over this socket.
+		const socket = tlsConnect({ host, port, rejectUnauthorized: false }, () => {
+			const fingerprint = socket.getPeerCertificate().fingerprint256;
+			socket.destroy();
+			resolve(fingerprint.replace(/:/g, ''));
+		});
+		socket.on('error', reject);
+	});
 }
 
 /**
@@ -45,17 +69,13 @@ export async function openConnection(container: StartedTestContainer): Promise<E
 	const creds = getContainerCredentials(container);
 	// ws.WebSocket does not structurally match ExaWebsocket (missing readyState=0),
 	// so the cast through unknown is intentional — same pattern as Exasol.node.ts.
-	// rejectUnauthorized: false is required because exasol/docker-db uses a self-signed
-	// TLS certificate. containerSetup.ts sets NODE_TLS_REJECT_UNAUTHORIZED=0 for this
-	// same reason, but ws calls tls.connect() directly and ignores the env var.
-	const wsFactory = (url: string): ExaWebsocket =>
-		new WebSocket(url, { rejectUnauthorized: false }) as unknown as ExaWebsocket;
-	const driver = new ExasolDriver(wsFactory, {
-		host: creds.host,
-		port: creds.port,
-		user: creds.user,
-		password: creds.password,
-	});
+	// The driver decides whether to validate the certificate (here: no, see
+	// validateServerCertificate in getContainerCredentials) and passes the result on.
+	const wsFactory = (url: string, options?: WebsocketOptions): ExaWebsocket =>
+		new WebSocket(url, {
+			rejectUnauthorized: options?.rejectUnauthorized ?? true,
+		}) as unknown as ExaWebsocket;
+	const driver = new ExasolDriver(wsFactory, creds);
 	await driver.connect();
 	return driver;
 }
@@ -114,6 +134,8 @@ export interface ExecuteFunctionsOpts {
 	params?: Record<string, unknown | ((itemIndex: number) => unknown)>;
 	/** Value returned by `continueOnFail()`. Defaults to false. */
 	continueOnFail?: boolean;
+	/** Overrides or additions to the ExasolApi credential fields, e.g. `resultSetMaxRows`. */
+	credentials?: Record<string, unknown>;
 }
 
 /**
@@ -131,7 +153,7 @@ export function buildExecuteFunctions(opts: ExecuteFunctionsOpts): IExecuteFunct
 	return {
 		// getCredentials is called by Exasol.node.ts to retrieve the saved
 		// database connection details. Returns the container's live host/port.
-		getCredentials: jest.fn().mockResolvedValue({ ...creds, schema: '' }),
+		getCredentials: jest.fn().mockResolvedValue({ ...creds, schema: '', ...opts.credentials }),
 
 		// getInputData returns the list of items flowing into the node from the
 		// previous workflow step. Tests can supply custom items; defaults to one.
@@ -163,4 +185,32 @@ export function buildExecuteFunctions(opts: ExecuteFunctionsOpts): IExecuteFunct
 		// most tests, but must exist so the node code can call it without throwing.
 		addExecutionHints: jest.fn(),
 	} as unknown as IExecuteFunctions;
+}
+
+/** Options for buildLoadOptionsFunctions(). */
+export interface LoadOptionsFunctionsOpts {
+	/** The container whose credentials populate `getCredentials('exasolApi')`. */
+	container: StartedTestContainer;
+	/** Values returned by `getCurrentNodeParameter(name)`, e.g. the selected `schema`. */
+	currentParams?: Record<string, unknown>;
+	/** Overrides or additions to the ExasolApi credential fields, e.g. `resultSetMaxRows`. */
+	credentials?: Record<string, unknown>;
+}
+
+/**
+ * Creates a mock `ILoadOptionsFunctions` wired to a real container for integration tests.
+ *
+ * `ILoadOptionsFunctions` is the context n8n passes to a node's loadOptions methods, which fill
+ * the editor's dropdowns. Unlike IExecuteFunctions it has no input items: parameters are read
+ * with `getCurrentNodeParameter(name)`, the value currently set in the editor.
+ */
+export function buildLoadOptionsFunctions(opts: LoadOptionsFunctionsOpts): ILoadOptionsFunctions {
+	const creds = getContainerCredentials(opts.container);
+	return {
+		getCredentials: jest.fn().mockResolvedValue({ ...creds, schema: '', ...opts.credentials }),
+		getCurrentNodeParameter: jest
+			.fn()
+			.mockImplementation((name: string) => opts.currentParams?.[name]),
+		getNode: jest.fn().mockReturnValue({ name: 'Exasol', type: 'exasol' }),
+	} as unknown as ILoadOptionsFunctions;
 }

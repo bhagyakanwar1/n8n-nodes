@@ -169,6 +169,29 @@ The Exasol node uses **ExasolApi** credentials. You will need:
 These operations are commonly used in AI Agent workflows to understand database structure before generating SQL.
 See the [User Guide](doc/user-guide.md) for each operation's fields and behavior (WHERE requirements, batching, execution modes, upsert conflict handling, and so on), and [Example workflows](#example-workflows) below for runnable demos of every operation.
 
+## Credentials
+
+The Exasol node uses **ExasolApi** credentials. You will need:
+
+- **Host or Connection String** – host name, IP address, or an Exasol connection string with host
+  ranges, host lists and a certificate fingerprint, e.g. `10.0.0.10..12/<fingerprint>:8563`
+- **Port** – WebSocket port for hosts without their own port (default: `8563`)
+- **User** – Database username
+- **Password** – Database password
+- **Schema** _(optional)_ – Default schema for queries
+- **Result Row Limit** _(optional)_ – Maximum rows fetched per query (default: `1000`; `0` = no limit)
+- **Validate Server Certificate** _(optional)_ – Validate the server certificate (default: on)
+- **Connect Timeout (Seconds)** _(optional)_ – Per-host connect timeout (default: `20`; `0` = none)
+
+See [Credentials in the User Guide](doc/user-guide.md#credentials) for the connection string
+syntax, certificate fingerprints, and self-signed certificates.
+
+## Compatibility
+
+- Requires `n8n-workflow` `>=2.0.0`.
+- CI tests against Node.js 22, 24, and 26.
+- Depends on `@exasol/exasol-driver-ts` `^0.9.0`.
+
 ## Example workflows
 Importable example workflows covering CRUD operations, Schema Explorer, ETL use cases, and AI Agent integration are available in:
 [examples/](examples/README.md).

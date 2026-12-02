@@ -3,23 +3,19 @@ import { NodeOperationError } from 'n8n-workflow';
 
 // Must be imported before Exasol.node below: this module calls jest.mock('@exasol/exasol-driver-ts'),
 // which only replaces the driver for modules required afterwards in this file's require order.
-import {
-	rowCountResult,
-	setupMockDriver,
-	type MockDriver,
-	type MockStatement,
-} from './testHelpers/mockDriver';
+import { rowCountResult, setupMockDriver, type MockDriver } from './testHelpers/mockDriver';
 import { itValidatesSchemaAndTable } from './testHelpers/schemaTableValidation';
 import { Exasol } from '../../nodes/Exasol/Exasol.node';
+import { SESSION_FORMATS } from '../../nodes/Exasol/operations/shared/statementRunner';
 
 describe('Insert operation', () => {
 	let node: Exasol;
 	let mockDriver: MockDriver;
-	let mockStatement: MockStatement;
 
 	beforeEach(() => {
 		node = new Exasol();
-		({ mockDriver, mockStatement } = setupMockDriver());
+		({ mockDriver } = setupMockDriver());
+		mockDriver.query.mockResolvedValue(rowCountResult(0));
 	});
 
 	afterEach(() => {
@@ -76,21 +72,23 @@ describe('Insert operation', () => {
 	// ── Auto-Map Input Data ─────────────────────────────────────────────────────
 
 	it('builds a single-row INSERT from the first item JSON keys (autoMapInputData)', async () => {
-		mockStatement.execute.mockResolvedValue(rowCountResult(1));
+		mockDriver.query.mockResolvedValue(rowCountResult(1));
 
 		const [result] = await node.execute.call(
 			makeContext({ items: [{ json: { ID: 1, NAME: 'a' } }] }),
 		);
 
-		expect(mockDriver.prepare).toHaveBeenCalledWith(
-			'INSERT INTO "MY_SCHEMA"."MY_TABLE" ("ID", "NAME") VALUES (?, ?)',
+		expect(mockDriver.query).toHaveBeenCalledWith(
+			`INSERT INTO "MY_SCHEMA"."MY_TABLE" ("ID", "NAME") VALUES ('1', 'a')`,
+			SESSION_FORMATS,
+			undefined,
+			'raw',
 		);
-		expect(mockStatement.execute).toHaveBeenCalledWith(1, 'a');
 		expect(result).toEqual([{ json: { affectedRows: 1 }, pairedItem: [{ item: 0 }] }]);
 	});
 
 	it('batches multiple items into one INSERT with one VALUES tuple per item', async () => {
-		mockStatement.execute.mockResolvedValue(rowCountResult(3));
+		mockDriver.query.mockResolvedValue(rowCountResult(3));
 
 		const [result] = await node.execute.call(
 			makeContext({
@@ -102,11 +100,13 @@ describe('Insert operation', () => {
 			}),
 		);
 
-		expect(mockDriver.prepare).toHaveBeenCalledWith(
-			'INSERT INTO "MY_SCHEMA"."MY_TABLE" ("ID", "NAME") VALUES (?, ?), (?, ?), (?, ?)',
+		expect(mockDriver.query).toHaveBeenCalledWith(
+			`INSERT INTO "MY_SCHEMA"."MY_TABLE" ("ID", "NAME") VALUES ('1', 'a'), ('2', 'b'), ('3', 'c')`,
+			SESSION_FORMATS,
+			undefined,
+			'raw',
 		);
-		expect(mockStatement.execute).toHaveBeenCalledWith(1, 'a', 2, 'b', 3, 'c');
-		expect(mockDriver.prepare).toHaveBeenCalledTimes(1);
+		expect(mockDriver.query).toHaveBeenCalledTimes(1);
 		expect(result).toEqual([{ json: { affectedRows: 3 }, pairedItem: [{ item: 0 }, { item: 1 }, { item: 2 }] }]);
 	});
 
@@ -117,13 +117,18 @@ describe('Insert operation', () => {
 			}),
 		);
 
-		expect(mockStatement.execute).toHaveBeenCalledWith(1, 'a', 2, null);
+		expect(mockDriver.query).toHaveBeenCalledWith(
+			`INSERT INTO "MY_SCHEMA"."MY_TABLE" ("ID", "NAME") VALUES ('1', 'a'), ('2', NULL)`,
+			SESSION_FORMATS,
+			undefined,
+			'raw',
+		);
 	});
 
 	// ── Map Each Column Below (defineBelow) ─────────────────────────────────────
 
 	it('builds an INSERT from the Columns collection (defineBelow)', async () => {
-		mockStatement.execute.mockResolvedValue(rowCountResult(1));
+		mockDriver.query.mockResolvedValue(rowCountResult(1));
 
 		const [result] = await node.execute.call(
 			makeContext({
@@ -137,10 +142,12 @@ describe('Insert operation', () => {
 			}),
 		);
 
-		expect(mockDriver.prepare).toHaveBeenCalledWith(
-			'INSERT INTO "MY_SCHEMA"."MY_TABLE" ("ID", "NAME") VALUES (?, ?)',
+		expect(mockDriver.query).toHaveBeenCalledWith(
+			`INSERT INTO "MY_SCHEMA"."MY_TABLE" ("ID", "NAME") VALUES ('42', 'z')`,
+			SESSION_FORMATS,
+			undefined,
+			'raw',
 		);
-		expect(mockStatement.execute).toHaveBeenCalledWith(42, 'z');
 		expect(result).toEqual([{ json: { affectedRows: 1 }, pairedItem: [{ item: 0 }] }]);
 	});
 
@@ -154,7 +161,7 @@ describe('Insert operation', () => {
 
 		expect(thrown).toBeInstanceOf(NodeOperationError);
 		expect((thrown as NodeOperationError).message).toContain('Column name must be a non-empty string.');
-		expect(mockDriver.prepare).not.toHaveBeenCalled();
+		expect(mockDriver.query).not.toHaveBeenCalled();
 	});
 
 	// column?.trim() short-circuits on undefined without calling .trim() — distinct from the ''
@@ -199,7 +206,12 @@ describe('Insert operation', () => {
 			}),
 		);
 
-		expect(mockStatement.execute).toHaveBeenCalledWith(1, 'a', 2, null);
+		expect(mockDriver.query).toHaveBeenCalledWith(
+			`INSERT INTO "MY_SCHEMA"."MY_TABLE" ("ID", "NAME") VALUES ('1', 'a'), ('2', NULL)`,
+			SESSION_FORMATS,
+			undefined,
+			'raw',
+		);
 	});
 
 	// The column list is fixed from item 0; if a later item's own Column-name field resolves (e.g.
@@ -221,7 +233,7 @@ describe('Insert operation', () => {
 		expect(thrown).toBeInstanceOf(NodeOperationError);
 		expect((thrown as NodeOperationError).message).toContain('Item 1 maps column(s)');
 		expect((thrown as NodeOperationError).message).toContain('NAAME');
-		expect(mockStatement.execute).not.toHaveBeenCalled();
+		expect(mockDriver.query).not.toHaveBeenCalled();
 	});
 
 	it('throws NodeOperationError when the Columns collection is empty (defineBelow)', async () => {
@@ -242,35 +254,58 @@ describe('Insert operation', () => {
 		expect((thrown as NodeOperationError).message).toContain('No columns to insert');
 	});
 
+	// ── Value conversion ─────────────────────────────────────────────────────────
+
+	// Every value is inlined as quoted text, which Exasol converts to the column's type.
+	it('inlines numbers, dates and quotes as quoted text literals, and booleans as keywords', async () => {
+		await node.execute.call(
+			makeContext({
+				items: [
+					{
+						json: {
+							N: 2.5,
+							B: true,
+							D: new Date('2025-01-15T10:00:00.000Z'),
+							S: "O'Brien",
+						},
+					},
+				],
+			}),
+		);
+
+		expect(mockDriver.query).toHaveBeenCalledWith(
+			`INSERT INTO "MY_SCHEMA"."MY_TABLE" ("N", "B", "D", "S") VALUES ('2.5', TRUE, '2025-01-15 10:00:00.000', 'O''Brien')`,
+			SESSION_FORMATS,
+			undefined,
+			'raw',
+		);
+	});
+
+	it('rejects a nested object, naming the column and row, without querying', async () => {
+		const ctx = makeContext({ items: [{ json: { ID: 1 } }, { json: { ID: { a: 1 } } }] });
+
+		const thrown = await node.execute.call(ctx).catch((e) => e);
+
+		expect(thrown).toBeInstanceOf(NodeOperationError);
+		expect((thrown as NodeOperationError).message).toMatch(
+			/^Value for column "ID" in row 1 is of type object, which can't be written to a column as is\./,
+		);
+		expect(mockDriver.query).not.toHaveBeenCalled();
+	});
+
 	// ── Empty input ──────────────────────────────────────────────────────────────
 
 	it('returns an empty array and never queries the driver when there are no input items', async () => {
 		const [result] = await node.execute.call(makeContext({ items: [] }));
 
 		expect(result).toEqual([]);
-		expect(mockDriver.prepare).not.toHaveBeenCalled();
-	});
-
-	// ── Statement lifecycle ──────────────────────────────────────────────────────
-
-	it('closes the prepared statement after execution', async () => {
-		await node.execute.call(makeContext());
-
-		expect(mockStatement.close).toHaveBeenCalledTimes(1);
-	});
-
-	it('closes the prepared statement even when execution fails', async () => {
-		mockStatement.execute.mockRejectedValue(new Error('boom'));
-
-		await expect(node.execute.call(makeContext())).rejects.toThrow();
-
-		expect(mockStatement.close).toHaveBeenCalledTimes(1);
+		expect(mockDriver.query).not.toHaveBeenCalled();
 	});
 
 	// ── Error handling ───────────────────────────────────────────────────────────
 
 	it('throws NodeOperationError when the driver reports status: error', async () => {
-		mockStatement.execute.mockResolvedValue({
+		mockDriver.query.mockResolvedValue({
 			status: 'error',
 			exception: { sqlCode: 'E-1', text: 'not a table' },
 		});
@@ -279,18 +314,18 @@ describe('Insert operation', () => {
 	});
 
 	it('uses a fallback message when the error response has no exception details', async () => {
-		mockStatement.execute.mockResolvedValue({ status: 'error', exception: undefined });
+		mockDriver.query.mockResolvedValue({ status: 'error', exception: undefined });
 
 		const ctx = makeContext({ continueOnFail: true });
 		const [[item]] = await node.execute.call(ctx);
 
 		expect(item.json).toEqual({
-			error: 'Insert failed (query: INSERT INTO "MY_SCHEMA"."MY_TABLE" ("ID", "NAME") VALUES (?, ?))',
+			error: `Insert failed (query: INSERT INTO "MY_SCHEMA"."MY_TABLE" ("ID", "NAME") VALUES (?, ?))`,
 		});
 	});
 
 	it('defaults affectedRows to 0 when the response has no rowCount', async () => {
-		mockStatement.execute.mockResolvedValue({
+		mockDriver.query.mockResolvedValue({
 			status: 'ok',
 			responseData: { numResults: 1, results: [{ resultType: 'rowCount' }] },
 		});
@@ -301,18 +336,40 @@ describe('Insert operation', () => {
 	});
 
 	it('includes the executed SQL query in the error message', async () => {
-		mockStatement.execute.mockRejectedValue(new Error('connection reset'));
+		mockDriver.query.mockRejectedValue(new Error('connection reset'));
 
 		const ctx = makeContext({ schema: 'S', table: 'T', continueOnFail: true });
 		const [[item]] = await node.execute.call(ctx);
 
 		expect(item.json).toEqual({
-			error: 'connection reset (query: INSERT INTO "S"."T" ("ID", "NAME") VALUES (?, ?))',
+			error: `connection reset (query: INSERT INTO "S"."T" ("ID", "NAME") VALUES (?, ?))`,
+		});
+	});
+
+	// The values are inlined into the INSERT, but must not end up in n8n's UI, history and logs;
+	// a batch is shortened to one row, so the message stays short for any number of items.
+	it('leaves every value out of the query in the error message, shortening the batch', async () => {
+		mockDriver.query.mockRejectedValue(new Error('constraint violation'));
+
+		const ctx = makeContext({
+			schema: 'S',
+			table: 'T',
+			items: [
+				{ json: { ID: 1, NAME: 'secret' } },
+				{ json: { ID: 2, NAME: true } },
+				{ json: { ID: 3, NAME: null } },
+			],
+			continueOnFail: true,
+		});
+		const [[item]] = await node.execute.call(ctx);
+
+		expect(item.json).toEqual({
+			error: 'constraint violation (query: INSERT INTO "S"."T" ("ID", "NAME") VALUES (?, ?), … (3 rows))',
 		});
 	});
 
 	it('returns one error item with pairedItem for every input item when continueOnFail is true', async () => {
-		mockStatement.execute.mockRejectedValue(new Error('bad insert'));
+		mockDriver.query.mockRejectedValue(new Error('bad insert'));
 
 		const ctx = makeContext({
 			items: [{ json: { ID: 1 } }, { json: { ID: 2 } }],
@@ -326,7 +383,7 @@ describe('Insert operation', () => {
 	});
 
 	it('throws NodeOperationError when continueOnFail is false', async () => {
-		mockStatement.execute.mockRejectedValue(new Error('bad insert'));
+		mockDriver.query.mockRejectedValue(new Error('bad insert'));
 
 		await expect(node.execute.call(makeContext({ continueOnFail: false }))).rejects.toBeInstanceOf(
 			NodeOperationError,
@@ -338,10 +395,13 @@ describe('Insert operation', () => {
 	itValidatesSchemaAndTable({
 		execute: (ctx) => node.execute.call(ctx),
 		makeContext,
-		assertNotExecuted: () => expect(mockDriver.prepare).not.toHaveBeenCalled(),
+		assertNotExecuted: () => expect(mockDriver.query).not.toHaveBeenCalled(),
 		assertTrimmedSqlExecuted: () =>
-			expect(mockDriver.prepare).toHaveBeenCalledWith(
-				'INSERT INTO "MY_SCHEMA"."MY_TABLE" ("ID", "NAME") VALUES (?, ?)',
+			expect(mockDriver.query).toHaveBeenCalledWith(
+				`INSERT INTO "MY_SCHEMA"."MY_TABLE" ("ID", "NAME") VALUES ('1', 'a')`,
+				SESSION_FORMATS,
+				undefined,
+				'raw',
 			),
 	});
 });

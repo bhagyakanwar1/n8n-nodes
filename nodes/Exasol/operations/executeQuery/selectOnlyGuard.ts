@@ -62,8 +62,8 @@ interface StripResult {
  * legally-quoted span of the other kind — e.g. the identifier "o'brien_table" — would make an
  * isolated regex for the other quote type close in the wrong place and silently blank real SQL
  * text between two unrelated quotes elsewhere in the string. Doubled-quote escaping ('' inside a
- * string, "" inside an identifier) mirrors the same rule quoteLiteral()/quoteIdentifier() in
- * shared/whereBuilder.ts use when producing these literals.
+ * string, "" inside an identifier) mirrors the same rule quoteLiteral() in shared/sqlValues.ts and
+ * quoteIdentifier() in shared/whereBuilder.ts use when producing these literals.
  */
 function stripLiteralsAndComments(query: string): StripResult {
 	const cleaned: string[] = [];

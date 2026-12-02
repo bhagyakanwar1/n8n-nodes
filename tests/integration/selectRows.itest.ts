@@ -31,7 +31,7 @@ describe('Select Rows operation', () => {
 			params: {
 				schema: fixture.schema,
 				table: 'SKI_RESORT',
-				where: { conditions: [{ column: 'RESORT_ID', operator: 'equals', value: 1000 }] },
+				where: { conditions: [{ column: 'RESORT_ID', operator: 'equals', value: '1000' }] },
 			},
 		});
 		const [result] = await new Exasol().execute.call(ctx);
@@ -131,8 +131,8 @@ describe('Select Rows operation', () => {
 				combineConditions: 'OR',
 				where: {
 					conditions: [
-						{ column: 'RESORT_ID', operator: 'equals', value: 1000 },
-						{ column: 'RESORT_ID', operator: 'equals', value: 1002 },
+						{ column: 'RESORT_ID', operator: 'equals', value: '1000' },
+						{ column: 'RESORT_ID', operator: 'equals', value: '1002' },
 					],
 				},
 			},
@@ -182,5 +182,29 @@ describe('Select Rows operation', () => {
 		expect((thrown as NodeOperationError).message).toContain(
 			`(query: SELECT * FROM "${fixture.schema}"."NO_SUCH_TABLE")`,
 		);
+	});
+
+	// Exasol stores '' as NULL, and `= ''` would compare with NULL and match nothing.
+	it('matches NULL rows with equals and an empty value, and the others with not equals', async () => {
+		await fixture.connection.execute(
+			`UPDATE ${fixture.schema}.SKI_RESORT SET COUNTRY = '' WHERE RESORT_ID = 1002`,
+		);
+		const selectWhere = async (operator: string) => {
+			const ctx = buildExecuteFunctions({
+				container: fixture.container,
+				operation: 'selectRows',
+				params: {
+					schema: fixture.schema,
+					table: 'SKI_RESORT',
+					where: { conditions: [{ column: 'COUNTRY', operator, value: '' }] },
+					sort: { rules: [{ column: 'RESORT_ID', direction: 'ASC' }] },
+				},
+			});
+			const [result] = await new Exasol().execute.call(ctx);
+			return result.map((item) => item.json.RESORT_NAME);
+		};
+
+		expect(await selectWhere('equals')).toEqual(['Kitzbuhel']);
+		expect(await selectWhere('notEquals')).toEqual(['Val Thorens', 'Courchevel']);
 	});
 });

@@ -165,9 +165,31 @@ describe('Upsert operation', () => {
 		expect(rows.getRows()).toEqual([]);
 	});
 
-	// quoteLiteral()'s generic stringify fallback would render a JS Date via its verbose
-	// locale-formatted toString(), which Exasol can't parse as a TIMESTAMP — must go through the
-	// dedicated Date branch instead (see whereBuilder.test.ts's quoteLiteral() suite).
+	// Exasol stores '' as NULL, so an empty-string key duplicated the row on every run before it
+	// was rejected like NULL.
+	it('rejects a row with an empty-string conflict-column value, and writes nothing', async () => {
+		await fixture.connection.execute(
+			`CREATE TABLE ${fixture.schema}.TEXT_KEY (K VARCHAR(20), V VARCHAR(20))`,
+		);
+		const ctx = buildExecuteFunctions({
+			container: fixture.container,
+			operation: 'upsert',
+			params: { schema: fixture.schema, table: 'TEXT_KEY', conflictColumns: ['K'] },
+			items: [{ json: { K: '', V: 'x' } }],
+		});
+
+		const thrown = await new Exasol().execute.call(ctx).catch((e) => e);
+
+		expect(thrown).toBeInstanceOf(NodeOperationError);
+		expect((thrown as NodeOperationError).message).toMatch(
+			/^Row 0 has no value for Conflict Column "K"\. /,
+		);
+		const rows = await fixture.connection.query(`SELECT K, V FROM ${fixture.schema}.TEXT_KEY`);
+		expect(rows.getRows()).toEqual([]);
+	});
+
+	// String(date) would render a JS Date in its verbose locale-formatted form, which Exasol can't
+	// parse as a TIMESTAMP — toSqlText() formats it instead (see sqlValues.test.ts).
 	it('upserts a Date value as a valid TIMESTAMP literal', async () => {
 		await fixture.connection.execute(
 			`CREATE TABLE ${fixture.schema}.EVENTS (ID INTEGER, HAPPENED_AT TIMESTAMP)`,
@@ -231,7 +253,7 @@ describe('Upsert operation', () => {
 
 		expect(thrown).toBeInstanceOf(NodeOperationError);
 		expect((thrown as NodeOperationError).message).toContain(
-			'Rows 0, 1 all have the same Conflict Column value(s) (ID = 5)',
+			"Rows 0, 1 all have the same Conflict Column value(s) (ID = '5')",
 		);
 		expect(await rowsInItems()).toEqual([
 			{ ID: 1, NAME: 'Val Thorens', ALTITUDE: 2300 },

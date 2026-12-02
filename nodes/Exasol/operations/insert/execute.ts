@@ -4,21 +4,31 @@ import { NodeOperationError } from 'n8n-workflow';
 import type { ExasolDriver } from '@exasol/exasol-driver-ts';
 
 import { buildRow, readColumns } from '../shared/columnMappings';
-import { runStatement } from '../shared/statementRunner';
+import { quoteLiteral } from '../shared/sqlValues';
+import { queryForError, runRawStatement } from '../shared/statementRunner';
 import { requireNonEmpty } from '../shared/validation';
 import { quoteIdentifier } from '../shared/whereBuilder';
 
-// Assembles `INSERT INTO "schema"."table" ("c1","c2") VALUES (?,?),(?,?),...` — one VALUES
-// tuple per input item, all bound via `?` and sent in a single prepare() + execute() round-trip.
+/**
+ * Assembles `INSERT INTO "schema"."table" ("c1","c2") VALUES ('v1','v2'),('v3','v4'),...` — one
+ * VALUES tuple per input item, sent in a single round-trip. Values are inlined as quoted text
+ * literals, which Exasol converts to each column's type (see sqlValues.ts).
+ *
+ * @throws TypeError when a value can't be converted (see toSqlText())
+ */
 function buildInsertQuery(
 	schema: string,
 	table: string,
 	columns: string[],
-	rowCount: number,
+	rows: unknown[][],
 ): string {
 	const columnList = columns.map(quoteIdentifier).join(', ');
-	const tuple = `(${columns.map(() => '?').join(', ')})`;
-	const values = Array.from({ length: rowCount }, () => tuple).join(', ');
+	const values = rows
+		.map(
+			(row, rowIndex) =>
+				`(${row.map((value, c) => quoteLiteral(value, columns[c], rowIndex)).join(', ')})`,
+		)
+		.join(', ');
 	return `INSERT INTO ${quoteIdentifier(schema)}.${quoteIdentifier(table)} (${columnList}) VALUES ${values}`;
 }
 
@@ -63,17 +73,17 @@ export async function execute(
 		}
 
 		const rows = items.map((item, i) => buildRow(this, dataMode, columns, item, i));
-		const query = buildInsertQuery(schema, table, columns, items.length);
+		const query = buildInsertQuery(schema, table, columns, rows);
 
 		try {
-			const affectedRows = await runStatement(driver, query, rows.flat(), 'Insert failed');
+			const affectedRows = await runRawStatement(driver, query, 'Insert failed');
 			return [{ json: { affectedRows }, pairedItem }];
 		} catch (error) {
-			// Neither the driver nor runStatement() include the SQL text in their error messages, so
+			// Neither the driver nor runRawStatement() include the SQL text in their error messages, so
 			// it's appended here — mirrors the identical pattern in selectRows/execute.ts.
 			throw new NodeOperationError(
 				this.getNode(),
-				`${(error as Error).message} (query: ${query})`,
+				`${(error as Error).message} (query: ${queryForError(query)})`,
 				{ itemIndex: 0 },
 			);
 		}
