@@ -4,7 +4,7 @@ import { NodeOperationError } from 'n8n-workflow';
 import type { ExasolDriver, SQLQueriesResponse, SQLResponse } from '@exasol/exasol-driver-ts';
 
 import { resultSetToRows } from '../shared/resultMapper';
-import { runRawOrPrepared } from '../shared/statementRunner';
+import { queryForError, runRawOrPrepared } from '../shared/statementRunner';
 import { requireNonEmpty } from '../shared/validation';
 import { buildWhereClause, quoteIdentifier, readWhereConditions } from '../shared/whereBuilder';
 
@@ -78,8 +78,8 @@ function requireSortColumn(context: IExecuteFunctions, column: string, itemIndex
 }
 
 // Assembles the final SELECT statement from its already-parsed pieces. Schema, table, and
-// sort-rule columns are identifiers (quoted, never bound); WHERE values are bound via `?`
-// and returned separately in whereResult.params for stmt.execute().
+// sort-rule columns are identifiers (quoted); WHERE values are already inlined as quoted text
+// literals in whereClause (see buildWhereClause()).
 function buildSelectQuery(
 	context: IExecuteFunctions,
 	schema: string,
@@ -126,16 +126,16 @@ function mapSelectResult(
 	}));
 }
 
-// Runs one SELECT statement. WHERE values (if any) are bound via prepare() + stmt.execute() to
-// prevent SQL injection; runRawOrPrepared (shared/statementRunner.ts) handles the raw-vs-prepared
-// branching this and every other SELECT/DML caller in the codebase needs.
+/**
+ * Runs one SELECT statement. WHERE values are already inlined into `query` as quoted text literals
+ * (see sqlValues.ts), so there are no parameters to bind and runRawOrPrepared() takes its raw path.
+ */
 async function runSelect(
 	driver: ExasolDriver,
 	query: string,
-	params: unknown[],
 	itemIndex: number,
 ): Promise<INodeExecutionData[]> {
-	const response = await runRawOrPrepared(driver, query, params);
+	const response = await runRawOrPrepared(driver, query, []);
 	return mapSelectResult(response, itemIndex);
 }
 
@@ -165,24 +165,24 @@ export async function execute(
 			const schema = requireNonEmpty(this, this.getNodeParameter('schema', i), 'Schema', i);
 			const table = requireNonEmpty(this, this.getNodeParameter('table', i), 'Table', i);
 			const combineConditions = this.getNodeParameter('combineConditions', i, 'AND');
-			const where = buildWhereClause(readWhereConditions(this, i), combineConditions);
+			const whereClause = buildWhereClause(readWhereConditions(this, i), combineConditions);
 			const sortRules = readSortRules(this, i);
 			const returnAll = this.getNodeParameter('returnAll', i, true) as boolean;
 			const limit = returnAll
 				? undefined
 				: requirePositiveInteger(this, this.getNodeParameter('limit', i, 50), 'Limit', i);
 
-			const query = buildSelectQuery(this, schema, table, where.clause, sortRules, limit, i);
+			const query = buildSelectQuery(this, schema, table, whereClause, sortRules, limit, i);
 
 			try {
-				returnData.push(...(await runSelect(driver, query, where.params, i)));
+				returnData.push(...(await runSelect(driver, query, i)));
 			} catch (error) {
 				// Neither the driver (@exasol/exasol-driver-ts) nor mapSelectResult() include the
 				// SQL text in their error messages, so it's appended here — otherwise a failure
 				// like "table not found" gives no clue which of the per-item queries caused it.
 				throw new NodeOperationError(
 					this.getNode(),
-					`${(error as Error).message} (query: ${query})`,
+					`${(error as Error).message} (query: ${queryForError(query)})`,
 					{ itemIndex: i },
 				);
 			}

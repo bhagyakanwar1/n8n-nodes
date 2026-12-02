@@ -5,7 +5,7 @@ import type { ExasolDriver } from '@exasol/exasol-driver-ts';
 
 import { buildRow, readColumns } from '../shared/columnMappings';
 import { buildMergeQuery } from './mergeBuilder';
-import { runRawStatement } from '../shared/statementRunner';
+import { queryForError, runRawStatement } from '../shared/statementRunner';
 import { requireNonEmpty } from '../shared/validation';
 
 /**
@@ -18,10 +18,8 @@ import { requireNonEmpty } from '../shared/validation';
  * carrying either `{ affectedRows: N }` or (with `continueOnFail`) the error, with `pairedItem`
  * referencing every input item.
  *
- * Unlike Insert, the statement runs unprepared via runRawStatement() rather than prepare() +
- * bound `?` parameters — buildMergeQuery() inlines every row value as a SQL literal instead, for
- * the same reason Delete does (see its comment on buildWhereClauseLiteral()): Exasol's prepared
- * statement support rejects a `VALUES(?, ?)` placeholder list used as a MERGE source.
+ * Like every write operation, it runs via runRawStatement(), with every row value inlined as a
+ * quoted text literal (see buildMergeQuery() and sqlValues.ts).
  *
  * Called with `this` bound to IExecuteFunctions so n8n's per-item parameter APIs are available
  * without passing the context explicitly.
@@ -71,7 +69,7 @@ export async function execute(
 			// execute.ts, and delete/execute.ts.
 			throw new NodeOperationError(
 				this.getNode(),
-				`${(error as Error).message} (query: ${query})`,
+				`${(error as Error).message} (query: ${queryForError(query)})`,
 				{ itemIndex: 0 },
 			);
 		}

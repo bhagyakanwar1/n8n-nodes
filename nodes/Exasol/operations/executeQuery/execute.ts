@@ -4,7 +4,7 @@ import { NodeOperationError } from 'n8n-workflow';
 import type { ExasolDriver, SQLQueryResponse } from '@exasol/exasol-driver-ts';
 
 import { resultSetToRows } from '../shared/resultMapper';
-import { runRawOrPrepared } from '../shared/statementRunner';
+import { runRawOrPrepared, SESSION_FORMATS } from '../shared/statementRunner';
 import { assertSelectOnly } from './selectOnlyGuard';
 
 // Reads the Parameters fixed-collection for one input item and returns the ordered
@@ -172,8 +172,9 @@ async function executeTransaction(
 	// Passing { autocommit: false } as an attribute sets the session-level autocommit
 	// flag via the Exasol WebSocket protocol before executing the COMMIT statement.
 	// The COMMIT is a no-op when no prior transaction is open; it just ensures a
-	// clean transaction boundary.
-	await driver.execute('COMMIT', { autocommit: false });
+	// clean transaction boundary. Like every statement, it also sends the session's number and date
+	// formats (see SESSION_FORMATS), which then apply to the prepared statements below as well.
+	await driver.execute('COMMIT', { ...SESSION_FORMATS, autocommit: false });
 
 	// Track the current item index so DB-level errors from runQuery — which arrive as
 	// plain Error objects — can be attributed to the correct input item.
@@ -185,11 +186,11 @@ async function executeTransaction(
 			const params = extractParams(context, i);
 			returnData.push(...(await runQuery(driver, query, params, i)));
 		}
-		await driver.execute('COMMIT');
+		await driver.execute('COMMIT', SESSION_FORMATS);
 		return returnData;
 	} catch (error) {
 		// ROLLBACK is best-effort: if it fails, the connection will be closed anyway.
-		await driver.execute('ROLLBACK').catch(() => {});
+		await driver.execute('ROLLBACK', SESSION_FORMATS).catch(() => {});
 		// continueOnFail: transaction mode is atomic, so the whole transaction becomes one error item.
 		if (context.continueOnFail()) {
 			return [
@@ -201,7 +202,7 @@ async function executeTransaction(
 		// Restore autocommit. COMMIT with autocommit: true sets the session flag without
 		// opening a new transaction. SELECT 1 cannot be used here because driver.execute()
 		// rejects result-set queries (E-EDJS-10).
-		await driver.execute('COMMIT', { autocommit: true }).catch(() => {});
+		await driver.execute('COMMIT', { ...SESSION_FORMATS, autocommit: true }).catch(() => {});
 	}
 }
 
@@ -249,7 +250,7 @@ async function executeBatched(
 			}));
 		}
 
-		const response = await driver.executeBatch(queries);
+		const response = await driver.executeBatch(queries, SESSION_FORMATS);
 		if (response.status === 'error') {
 			throw new Error(response.exception?.text || 'Batch execution failed');
 		}

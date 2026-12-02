@@ -68,6 +68,7 @@ nodes/Exasol/
       execute.ts          ← handles all 3 schema explorer operations
     shared/
       whereBuilder.ts     ← parameterized WHERE clause generator (Select, Update, Delete)
+      sqlValues.ts        ← renders values as quoted text literals Exasol converts to the column type
       resultMapper.ts     ← column-major ResultSet → row-object pivot (Execute Query, Select Rows)
 
 tests/

@@ -188,9 +188,8 @@ describe('Upsert operation', () => {
 		expect(rows.getRows()).toEqual([]);
 	});
 
-	// quoteLiteral()'s generic stringify fallback would render a JS Date via its verbose
-	// locale-formatted toString(), which Exasol can't parse as a TIMESTAMP — must go through the
-	// dedicated Date branch instead (see whereBuilder.test.ts's quoteLiteral() suite).
+	// String(date) would render a JS Date in its verbose locale-formatted form, which Exasol can't
+	// parse as a TIMESTAMP — toSqlText() formats it instead (see sqlValues.test.ts).
 	it('upserts a Date value as a valid TIMESTAMP literal', async () => {
 		await fixture.connection.execute(
 			`CREATE TABLE ${fixture.schema}.EVENTS (ID INTEGER, HAPPENED_AT TIMESTAMP)`,
@@ -254,7 +253,7 @@ describe('Upsert operation', () => {
 
 		expect(thrown).toBeInstanceOf(NodeOperationError);
 		expect((thrown as NodeOperationError).message).toContain(
-			'Rows 0, 1 all have the same Conflict Column value(s) (ID = 5)',
+			"Rows 0, 1 all have the same Conflict Column value(s) (ID = '5')",
 		);
 		expect(await rowsInItems()).toEqual([
 			{ ID: 1, NAME: 'Val Thorens', ALTITUDE: 2300 },

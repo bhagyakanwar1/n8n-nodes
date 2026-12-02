@@ -3,6 +3,7 @@ import { NodeOperationError } from 'n8n-workflow';
 
 import { ExasolDriver } from '@exasol/exasol-driver-ts';
 import { Exasol } from '../../nodes/Exasol/Exasol.node';
+import { SESSION_FORMATS } from '../../nodes/Exasol/operations/shared/statementRunner';
 
 jest.mock('@exasol/exasol-driver-ts');
 
@@ -213,7 +214,7 @@ describe('execute()', () => {
 
 			await node.execute.call(makeContext({ query: dml, restrictToSelect: false }));
 
-			expect(mockDriver.query).toHaveBeenCalledWith(dml, undefined, undefined, 'raw');
+			expect(mockDriver.query).toHaveBeenCalledWith(dml, SESSION_FORMATS, undefined, 'raw');
 			// driver.execute() is reserved for COMMIT/ROLLBACK in transaction mode
 			expect(mockDriver.execute).not.toHaveBeenCalled();
 		}
@@ -321,7 +322,7 @@ describe('execute()', () => {
 			});
 
 			await expect(node.execute.call(ctx)).rejects.toBeInstanceOf(NodeOperationError);
-			expect(mockDriver.execute).toHaveBeenCalledWith('ROLLBACK');
+			expect(mockDriver.execute).toHaveBeenCalledWith('ROLLBACK', SESSION_FORMATS);
 		});
 
 		it('rejects up front in Single Batch mode, attributed to the real offending item, without calling executeBatch', async () => {
@@ -547,7 +548,7 @@ describe('execute()', () => {
 		await node.execute.call(makeContext({ query: 'SELECT 1 AS n' }));
 
 		expect(mockDriver.prepare).not.toHaveBeenCalled();
-		expect(mockDriver.query).toHaveBeenCalledWith('SELECT 1 AS n', undefined, undefined, 'raw');
+		expect(mockDriver.query).toHaveBeenCalledWith('SELECT 1 AS n', SESSION_FORMATS, undefined, 'raw');
 	});
 
 	it('closes the prepared statement after execution', async () => {
@@ -724,9 +725,15 @@ describe('execute()', () => {
 			const ctx = makeContext({ executionMode: 'transaction' });
 			await node.execute.call(ctx);
 
-			expect(mockDriver.execute).toHaveBeenNthCalledWith(1, 'COMMIT', { autocommit: false });
-			expect(mockDriver.execute).toHaveBeenNthCalledWith(2, 'COMMIT');
-			expect(mockDriver.execute).toHaveBeenNthCalledWith(3, 'COMMIT', { autocommit: true });
+			expect(mockDriver.execute).toHaveBeenNthCalledWith(1, 'COMMIT', {
+				...SESSION_FORMATS,
+				autocommit: false,
+			});
+			expect(mockDriver.execute).toHaveBeenNthCalledWith(2, 'COMMIT', SESSION_FORMATS);
+			expect(mockDriver.execute).toHaveBeenNthCalledWith(3, 'COMMIT', {
+				...SESSION_FORMATS,
+				autocommit: true,
+			});
 		});
 
 		it('calls ROLLBACK when any item fails', async () => {
@@ -735,7 +742,7 @@ describe('execute()', () => {
 			const ctx = makeContext({ executionMode: 'transaction' });
 			await expect(node.execute.call(ctx)).rejects.toBeInstanceOf(NodeOperationError);
 
-			expect(mockDriver.execute).toHaveBeenCalledWith('ROLLBACK');
+			expect(mockDriver.execute).toHaveBeenCalledWith('ROLLBACK', SESSION_FORMATS);
 		});
 
 		it('rolls back even when the second item fails after the first succeeds', async () => {
@@ -749,7 +756,7 @@ describe('execute()', () => {
 			});
 			await expect(node.execute.call(ctx)).rejects.toBeInstanceOf(NodeOperationError);
 
-			expect(mockDriver.execute).toHaveBeenCalledWith('ROLLBACK');
+			expect(mockDriver.execute).toHaveBeenCalledWith('ROLLBACK', SESSION_FORMATS);
 		});
 
 		it('returns all item results when transaction succeeds', async () => {
@@ -771,7 +778,7 @@ describe('execute()', () => {
 		it('throws NodeOperationError on empty query in transaction mode', async () => {
 			const ctx = makeContext({ query: '', executionMode: 'transaction' });
 			await expect(node.execute.call(ctx)).rejects.toBeInstanceOf(NodeOperationError);
-			expect(mockDriver.execute).toHaveBeenCalledWith('ROLLBACK');
+			expect(mockDriver.execute).toHaveBeenCalledWith('ROLLBACK', SESSION_FORMATS);
 		});
 
 		it('preserves itemIndex from empty-query errors in transaction mode', async () => {
@@ -812,7 +819,7 @@ describe('execute()', () => {
 			const [[item]] = await node.execute.call(ctx);
 
 			expect(item.json).toMatchObject({ error: expect.any(String) });
-			expect(mockDriver.execute).toHaveBeenCalledWith('ROLLBACK');
+			expect(mockDriver.execute).toHaveBeenCalledWith('ROLLBACK', SESSION_FORMATS);
 		});
 	});
 
@@ -846,10 +853,10 @@ describe('execute()', () => {
 			});
 			const [result] = await node.execute.call(ctx);
 
-			expect(mockDriver.executeBatch).toHaveBeenCalledWith([
-				'SELECT 1 AS N',
-				'INSERT INTO t VALUES (2)',
-			]);
+			expect(mockDriver.executeBatch).toHaveBeenCalledWith(
+				['SELECT 1 AS N', 'INSERT INTO t VALUES (2)'],
+				SESSION_FORMATS,
+			);
 			expect(result[0].json).toEqual({ N: 1 });
 			expect(result[0].pairedItem).toEqual({ item: 0 });
 			expect(result[1].json).toEqual({ affectedRows: 1 });

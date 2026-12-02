@@ -4,7 +4,8 @@ import { NodeOperationError } from 'n8n-workflow';
 import type { ExasolDriver } from '@exasol/exasol-driver-ts';
 
 import { readColumnMappings } from '../shared/columnMappings';
-import { runStatement } from '../shared/statementRunner';
+import { quoteLiteral } from '../shared/sqlValues';
+import { queryForError, runRawStatement } from '../shared/statementRunner';
 import { requireNonEmpty } from '../shared/validation';
 import { buildWhereClause, quoteIdentifier, readWhereConditions } from '../shared/whereBuilder';
 
@@ -17,8 +18,7 @@ import { buildWhereClause, quoteIdentifier, readWhereConditions } from '../share
  * Auto-Map Input Data takes its columns straight from the item's own JSON keys/values. Map Each
  * Column Below takes them from the "Columns" collection configured on the node, evaluated for
  * this item (an expression like ={{$json.value}} can therefore differ per item). A missing value
- * (a mapping row with no Value set) becomes null rather than undefined — the Exasol driver binds
- * null as SQL NULL, not as a missing placeholder.
+ * (a mapping row with no Value set) becomes null, written as SQL NULL.
  *
  * @param context - execute context, used to read node parameters for this item
  * @param dataMode - either 'autoMapInputData' or 'defineBelow'
@@ -46,23 +46,24 @@ function readSetColumns(
 }
 
 /**
- * Builds `"c1" = ?, "c2" = ?` and the params bound to each `?`, in the same left-to-right order.
+ * Builds `"c1" = 'v1', "c2" = 'v2'`, with values inlined as quoted text literals, which Exasol
+ * converts to each column's type (see sqlValues.ts).
  *
  * @param columns - columns and values to set, as produced by readSetColumns()
- * @returns clause — the SET clause fragment; params — bound values in placeholder order
+ * @returns the SET clause fragment
+ * @throws TypeError when a value can't be converted (see toSqlText())
  */
-function buildSetClause(columns: Array<{ column: string; value: unknown }>): {
-	clause: string;
-	params: unknown[];
-} {
-	return {
-		clause: columns.map((column) => `${quoteIdentifier(column.column)} = ?`).join(', '),
-		params: columns.map((column) => column.value),
-	};
+function buildSetClause(columns: Array<{ column: string; value: unknown }>): string {
+	return columns
+		.map(
+			(column) =>
+				`${quoteIdentifier(column.column)} = ${quoteLiteral(column.value, column.column)}`,
+		)
+		.join(', ');
 }
 
 /**
- * Assembles `UPDATE "schema"."table" SET "c1" = ?, "c2" = ? WHERE ...`. The WHERE clause is
+ * Assembles `UPDATE "schema"."table" SET "c1" = 'v1', "c2" = 'v2' WHERE ...`. The WHERE clause is
  * guaranteed non-empty by the caller (see execute() below) before this is called.
  *
  * @param schema - schema containing the table to update
@@ -121,11 +122,11 @@ async function processItem(
 			{ itemIndex },
 		);
 	}
-	const set = buildSetClause(setColumns);
+	const setClause = buildSetClause(setColumns);
 
 	const combineConditions = context.getNodeParameter('combineConditions', itemIndex, 'AND');
-	const where = buildWhereClause(readWhereConditions(context, itemIndex), combineConditions);
-	if (!where.clause) {
+	const whereClause = buildWhereClause(readWhereConditions(context, itemIndex), combineConditions);
+	if (!whereClause) {
 		throw new NodeOperationError(
 			context.getNode(),
 			'Where conditions are required for Update. Add at least one condition under Where — Update refuses to run against every row in the table.',
@@ -133,23 +134,18 @@ async function processItem(
 		);
 	}
 
-	const query = buildUpdateQuery(schema, table, set.clause, where.clause);
+	const query = buildUpdateQuery(schema, table, setClause, whereClause);
 
 	try {
-		const affectedRows = await runStatement(
-			driver,
-			query,
-			[...set.params, ...where.params],
-			'Update failed',
-		);
+		const affectedRows = await runRawStatement(driver, query, 'Update failed');
 		return { json: { affectedRows }, pairedItem: { item: itemIndex } };
 	} catch (error) {
-		// Neither the driver nor runStatement() include the SQL text in their error messages, so
+		// Neither the driver nor runRawStatement() include the SQL text in their error messages, so
 		// it's appended here — mirrors the identical pattern in selectRows/execute.ts and
 		// insert/execute.ts.
 		throw new NodeOperationError(
 			context.getNode(),
-			`${(error as Error).message} (query: ${query})`,
+			`${(error as Error).message} (query: ${queryForError(query)})`,
 			{ itemIndex },
 		);
 	}

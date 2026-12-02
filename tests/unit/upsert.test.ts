@@ -6,6 +6,7 @@ import { NodeOperationError } from 'n8n-workflow';
 import { rowCountResult, setupMockDriver, type MockDriver } from './testHelpers/mockDriver';
 import { itValidatesSchemaAndTable } from './testHelpers/schemaTableValidation';
 import { Exasol } from '../../nodes/Exasol/Exasol.node';
+import { SESSION_FORMATS } from '../../nodes/Exasol/operations/shared/statementRunner';
 
 describe('Upsert operation', () => {
 	let node: Exasol;
@@ -84,14 +85,14 @@ describe('Upsert operation', () => {
 		expect(mockDriver.query).toHaveBeenCalledWith(
 			'MERGE INTO "MY_SCHEMA"."MY_TABLE" target\n' +
 				'USING (\n' +
-				"  VALUES (1, 'a')\n" +
+				"  VALUES ('1', 'a')\n" +
 				') src("ID", "NAME")\n' +
 				'ON target."ID" = src."ID"\n' +
 				'WHEN MATCHED THEN\n' +
 				'  UPDATE SET target."NAME" = src."NAME"\n' +
 				'WHEN NOT MATCHED THEN\n' +
 				'  INSERT ("ID", "NAME") VALUES (src."ID", src."NAME")',
-			undefined,
+			SESSION_FORMATS,
 			undefined,
 			'raw',
 		);
@@ -113,8 +114,8 @@ describe('Upsert operation', () => {
 
 		expect(mockDriver.query).toHaveBeenCalledTimes(1);
 		expect(mockDriver.query).toHaveBeenCalledWith(
-			expect.stringContaining("VALUES (1, 'a'),\n         (2, 'b'),\n         (3, 'c')"),
-			undefined,
+			expect.stringContaining("VALUES ('1', 'a'),\n         ('2', 'b'),\n         ('3', 'c')"),
+			SESSION_FORMATS,
 			undefined,
 			'raw',
 		);
@@ -131,8 +132,10 @@ describe('Upsert operation', () => {
 		);
 
 		expect(mockDriver.query).toHaveBeenCalledWith(
-			expect.stringContaining("VALUES (1, 'a'),\n         (2, NULL)"),
-			undefined,
+			expect.stringContaining(
+				"VALUES ('1', 'a'),\n         ('2', CAST(NULL AS VARCHAR(2000000)))",
+			),
+			SESSION_FORMATS,
 			undefined,
 			'raw',
 		);
@@ -156,8 +159,8 @@ describe('Upsert operation', () => {
 		);
 
 		expect(mockDriver.query).toHaveBeenCalledWith(
-			expect.stringContaining("VALUES (42, 'z')"),
-			undefined,
+			expect.stringContaining("VALUES ('42', 'z')"),
+			SESSION_FORMATS,
 			undefined,
 			'raw',
 		);
@@ -207,7 +210,7 @@ describe('Upsert operation', () => {
 
 		expect(mockDriver.query).toHaveBeenCalledWith(
 			expect.stringContaining('ON target."TENANT_ID" = src."TENANT_ID" AND target."ID" = src."ID"'),
-			undefined,
+			SESSION_FORMATS,
 			undefined,
 			'raw',
 		);
@@ -222,7 +225,7 @@ describe('Upsert operation', () => {
 			expect.stringContaining(
 				'UPDATE SET target."NAME" = src."NAME", target."ALTITUDE" = src."ALTITUDE"',
 			),
-			undefined,
+			SESSION_FORMATS,
 			undefined,
 			'raw',
 		);
@@ -316,6 +319,32 @@ describe('Upsert operation', () => {
 		});
 	});
 
+	// The values are inlined into the MERGE, but must not end up in n8n's UI, history and logs.
+	it('leaves every value out of the query in the error message', async () => {
+		mockDriver.query.mockRejectedValue(new Error('constraint violation'));
+
+		const ctx = makeContext({
+			schema: 'S',
+			table: 'T',
+			items: [{ json: { ID: 1, NAME: 'secret' } }, { json: { ID: 2, NAME: null } }],
+			continueOnFail: true,
+		});
+		const [[item]] = await node.execute.call(ctx);
+
+		expect(item.json).toEqual({
+			error:
+				'constraint violation (query: MERGE INTO "S"."T" target\n' +
+				'USING (\n' +
+				'  VALUES (?, ?), … (2 rows)\n' +
+				') src("ID", "NAME")\n' +
+				'ON target."ID" = src."ID"\n' +
+				'WHEN MATCHED THEN\n' +
+				'  UPDATE SET target."NAME" = src."NAME"\n' +
+				'WHEN NOT MATCHED THEN\n' +
+				'  INSERT ("ID", "NAME") VALUES (src."ID", src."NAME"))',
+		});
+	});
+
 	it('returns one error item with pairedItem for every input item when continueOnFail is true', async () => {
 		mockDriver.query.mockRejectedValue(new Error('bad upsert'));
 
@@ -347,7 +376,7 @@ describe('Upsert operation', () => {
 		assertTrimmedSqlExecuted: () =>
 			expect(mockDriver.query).toHaveBeenCalledWith(
 				expect.stringContaining('MERGE INTO "MY_SCHEMA"."MY_TABLE" target'),
-				undefined,
+				SESSION_FORMATS,
 				undefined,
 				'raw',
 			),

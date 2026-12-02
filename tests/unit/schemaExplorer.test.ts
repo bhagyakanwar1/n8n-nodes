@@ -5,6 +5,7 @@ import { NodeOperationError } from 'n8n-workflow';
 // which only replaces the driver for modules required afterwards in this file's require order.
 import { setupMockDriver, type MockDriver, type MockStatement } from './testHelpers/mockDriver';
 import { Exasol } from '../../nodes/Exasol/Exasol.node';
+import { SESSION_FORMATS } from '../../nodes/Exasol/operations/shared/statementRunner';
 
 // Builds the SQLResponse<SQLQueriesResponse> shape returned by both driver.query(..., 'raw')
 // and stmt.execute() for a SELECT result. The Exasol wire format is column-major:
@@ -114,7 +115,7 @@ describe('Schema Explorer operations', () => {
 
 			const [result] = await node.execute.call(makeContext({ operation: 'listSchemas' }));
 
-			expect(mockDriver.query).toHaveBeenCalledWith(LIST_SCHEMAS_QUERY, undefined, undefined, 'raw');
+			expect(mockDriver.query).toHaveBeenCalledWith(LIST_SCHEMAS_QUERY, SESSION_FORMATS, undefined, 'raw');
 			expect(mockDriver.prepare).not.toHaveBeenCalled();
 			expect(result).toEqual([
 				{ json: { name: 'MY_SCHEMA', comment: 'a schema' }, pairedItem: { item: 0 } },

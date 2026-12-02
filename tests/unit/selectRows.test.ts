@@ -3,12 +3,13 @@ import { NodeOperationError } from 'n8n-workflow';
 
 // Must be imported before Exasol.node below: this module calls jest.mock('@exasol/exasol-driver-ts'),
 // which only replaces the driver for modules required afterwards in this file's require order.
-import { setupMockDriver, type MockDriver, type MockStatement } from './testHelpers/mockDriver';
+import { setupMockDriver, type MockDriver } from './testHelpers/mockDriver';
 import { itValidatesSchemaAndTable } from './testHelpers/schemaTableValidation';
 import { Exasol } from '../../nodes/Exasol/Exasol.node';
+import { SESSION_FORMATS } from '../../nodes/Exasol/operations/shared/statementRunner';
 
-// Builds the SQLResponse<SQLQueriesResponse> shape returned by both driver.query(..., 'raw')
-// and stmt.execute() for a SELECT result. The Exasol wire format is column-major:
+// Builds the SQLResponse<SQLQueriesResponse> shape returned by driver.query(..., 'raw') for a
+// SELECT result. The Exasol wire format is column-major:
 // data[colIdx][rowIdx]. This helper converts the friendlier row-major input so tests stay
 // readable.
 function selectResult(rows: Record<string, unknown>[]) {
@@ -36,12 +37,10 @@ function selectResult(rows: Record<string, unknown>[]) {
 describe('Select Rows operation', () => {
 	let node: Exasol;
 	let mockDriver: MockDriver;
-	let mockStatement: MockStatement;
 
 	beforeEach(() => {
 		node = new Exasol();
-		({ mockDriver, mockStatement } = setupMockDriver());
-		mockStatement.execute.mockResolvedValue(selectResult([]));
+		({ mockDriver } = setupMockDriver());
 		mockDriver.query.mockResolvedValue(selectResult([]));
 	});
 
@@ -97,16 +96,16 @@ describe('Select Rows operation', () => {
 		} as unknown as IExecuteFunctions;
 	}
 
-	// ── Basic SELECT — raw path (no WHERE params) ──────────────────────────────────
+	// ── Basic SELECT ──────────────────────────────────────────────────────────────
 
-	it('builds SELECT * FROM "schema"."table" via the raw path when there are no WHERE params', async () => {
+	it('builds SELECT * FROM "schema"."table" when there are no WHERE conditions', async () => {
 		mockDriver.query.mockResolvedValue(selectResult([{ ID: 1 }]));
 
 		const [result] = await node.execute.call(makeContext());
 
 		expect(mockDriver.query).toHaveBeenCalledWith(
 			'SELECT * FROM "MY_SCHEMA"."MY_TABLE"',
-			undefined,
+			SESSION_FORMATS,
 			undefined,
 			'raw',
 		);
@@ -174,14 +173,14 @@ describe('Select Rows operation', () => {
 		expect(result[1].pairedItem).toEqual({ item: 1 });
 	});
 
-	// ── Return All / Limit (raw path) ───────────────────────────────────────────
+	// ── Return All / Limit ──────────────────────────────────────────────────────
 
 	it('appends LIMIT when Return All is false', async () => {
 		await node.execute.call(makeContext({ returnAll: false, limit: 10 }));
 
 		expect(mockDriver.query).toHaveBeenCalledWith(
 			'SELECT * FROM "MY_SCHEMA"."MY_TABLE" LIMIT 10',
-			undefined,
+			SESSION_FORMATS,
 			undefined,
 			'raw',
 		);
@@ -192,7 +191,7 @@ describe('Select Rows operation', () => {
 
 		expect(mockDriver.query).toHaveBeenCalledWith(
 			'SELECT * FROM "MY_SCHEMA"."MY_TABLE"',
-			undefined,
+			SESSION_FORMATS,
 			undefined,
 			'raw',
 		);
@@ -227,7 +226,7 @@ describe('Select Rows operation', () => {
 
 		expect(mockDriver.query).toHaveBeenCalledWith(
 			'SELECT * FROM "MY_SCHEMA"."MY_TABLE" LIMIT 10',
-			undefined,
+			SESSION_FORMATS,
 			undefined,
 			'raw',
 		);
@@ -247,19 +246,22 @@ describe('Select Rows operation', () => {
 		},
 	);
 
-	// ── WHERE conditions — parameterized path (prepare + stmt.execute) ─────────────
+	// ── WHERE conditions ─────────────────────────────────────────────────────────
 
-	it('builds a parameterized WHERE clause and binds its values via prepare()', async () => {
+	// Values are inlined as quoted text literals, which Exasol converts to the column's type.
+	it('builds a WHERE clause with its values inlined as quoted text literals', async () => {
 		const ctx = makeContext({
 			where: { conditions: [{ column: 'ID', operator: 'equals', value: 42 }] },
 		});
 		await node.execute.call(ctx);
 
-		expect(mockDriver.prepare).toHaveBeenCalledWith(
-			'SELECT * FROM "MY_SCHEMA"."MY_TABLE" WHERE "ID" = ?',
+		expect(mockDriver.query).toHaveBeenCalledWith(
+			`SELECT * FROM "MY_SCHEMA"."MY_TABLE" WHERE "ID" = '42'`,
+			SESSION_FORMATS,
+			undefined,
+			'raw',
 		);
-		expect(mockStatement.execute).toHaveBeenCalledWith(42);
-		expect(mockDriver.query).not.toHaveBeenCalled();
+		expect(mockDriver.prepare).not.toHaveBeenCalled();
 	});
 
 	it('combines multiple WHERE conditions with the selected combinator', async () => {
@@ -274,15 +276,15 @@ describe('Select Rows operation', () => {
 		});
 		await node.execute.call(ctx);
 
-		expect(mockDriver.prepare).toHaveBeenCalledWith(
-			'SELECT * FROM "MY_SCHEMA"."MY_TABLE" WHERE "A" = ? OR "B" LIKE ?',
+		expect(mockDriver.query).toHaveBeenCalledWith(
+			`SELECT * FROM "MY_SCHEMA"."MY_TABLE" WHERE "A" = '1' OR "B" LIKE '%x%'`,
+			SESSION_FORMATS,
+			undefined,
+			'raw',
 		);
-		expect(mockStatement.execute).toHaveBeenCalledWith(1, '%x%');
 	});
 
-	// IS NULL / IS NOT NULL bind no value, so a Where row using only those operators has zero
-	// params — same as no Where at all — and must take the raw path, not prepare().
-	it('takes the raw path for IS NULL / IS NOT NULL, since they bind no value', async () => {
+	it('renders IS NULL / IS NOT NULL without a value', async () => {
 		mockDriver.query.mockResolvedValue(selectResult([]));
 
 		const ctx = makeContext({
@@ -292,7 +294,7 @@ describe('Select Rows operation', () => {
 
 		expect(mockDriver.query).toHaveBeenCalledWith(
 			'SELECT * FROM "MY_SCHEMA"."MY_TABLE" WHERE "NAME" IS NULL',
-			undefined,
+			SESSION_FORMATS,
 			undefined,
 			'raw',
 		);
@@ -316,7 +318,7 @@ describe('Select Rows operation', () => {
 
 		expect(thrown).toBeInstanceOf(NodeOperationError);
 		expect((thrown as NodeOperationError).message).toContain('Invalid Where combinator');
-		expect(mockDriver.prepare).not.toHaveBeenCalled();
+		expect(mockDriver.query).not.toHaveBeenCalled();
 	});
 
 	it('throws NodeOperationError for a WHERE operator outside the known allow-list', async () => {
@@ -330,7 +332,7 @@ describe('Select Rows operation', () => {
 		expect((thrown as NodeOperationError).message).toContain('Invalid Where operator');
 	});
 
-	it('takes the parameterized path when IS NULL is combined with a bound condition', async () => {
+	it('combines IS NULL with a condition that takes a value', async () => {
 		const ctx = makeContext({
 			where: {
 				conditions: [
@@ -341,13 +343,15 @@ describe('Select Rows operation', () => {
 		});
 		await node.execute.call(ctx);
 
-		expect(mockDriver.prepare).toHaveBeenCalledWith(
-			'SELECT * FROM "MY_SCHEMA"."MY_TABLE" WHERE "NAME" IS NULL AND "ID" = ?',
+		expect(mockDriver.query).toHaveBeenCalledWith(
+			`SELECT * FROM "MY_SCHEMA"."MY_TABLE" WHERE "NAME" IS NULL AND "ID" = '1'`,
+			SESSION_FORMATS,
+			undefined,
+			'raw',
 		);
-		expect(mockStatement.execute).toHaveBeenCalledWith(1);
 	});
 
-	// ── Sort (raw path) ─────────────────────────────────────────────────────────
+	// ── Sort ────────────────────────────────────────────────────────────────────
 
 	it('appends ORDER BY for a single sort rule', async () => {
 		await node.execute.call(
@@ -356,7 +360,7 @@ describe('Select Rows operation', () => {
 
 		expect(mockDriver.query).toHaveBeenCalledWith(
 			'SELECT * FROM "MY_SCHEMA"."MY_TABLE" ORDER BY "NAME" DESC',
-			undefined,
+			SESSION_FORMATS,
 			undefined,
 			'raw',
 		);
@@ -376,7 +380,7 @@ describe('Select Rows operation', () => {
 
 		expect(mockDriver.query).toHaveBeenCalledWith(
 			'SELECT * FROM "MY_SCHEMA"."MY_TABLE" ORDER BY "A" ASC, "B" DESC',
-			undefined,
+			SESSION_FORMATS,
 			undefined,
 			'raw',
 		);
@@ -422,42 +426,25 @@ describe('Select Rows operation', () => {
 			}),
 		);
 
-		expect(mockDriver.prepare).toHaveBeenCalledWith(
-			'SELECT * FROM "MY_SCHEMA"."MY_TABLE" WHERE "ID" > ? ORDER BY "ID" ASC LIMIT 5',
+		expect(mockDriver.query).toHaveBeenCalledWith(
+			`SELECT * FROM "MY_SCHEMA"."MY_TABLE" WHERE "ID" > '0' ORDER BY "ID" ASC LIMIT 5`,
+			SESSION_FORMATS,
+			undefined,
+			'raw',
 		);
 	});
 
-	// ── Statement / connection lifecycle ────────────────────────────────────────
+	// ── Statement lifecycle ─────────────────────────────────────────────────────
 
-	it('closes the prepared statement after execution on the parameterized path', async () => {
-		await node.execute.call(
-			makeContext({ where: { conditions: [{ column: 'ID', operator: 'equals', value: 1 }] } }),
-		);
-
-		expect(mockStatement.close).toHaveBeenCalledTimes(1);
-	});
-
-	it('closes the prepared statement even when execution fails on the parameterized path', async () => {
-		mockStatement.execute.mockRejectedValue(new Error('boom'));
-
-		await expect(
-			node.execute.call(
-				makeContext({ where: { conditions: [{ column: 'ID', operator: 'equals', value: 1 }] } }),
-			),
-		).rejects.toThrow();
-
-		expect(mockStatement.close).toHaveBeenCalledTimes(1);
-	});
-
-	it('never calls prepare() on the raw path', async () => {
+	it('never prepares a statement', async () => {
 		await node.execute.call(makeContext());
 
 		expect(mockDriver.prepare).not.toHaveBeenCalled();
 	});
 
-	// ── Error handling — raw path ───────────────────────────────────────────────
+	// ── Error handling ───────────────────────────────────────────────
 
-	it('throws NodeOperationError when the driver reports status: error (raw path)', async () => {
+	it('throws NodeOperationError when the driver reports status: error', async () => {
 		mockDriver.query.mockResolvedValue({
 			status: 'error',
 			exception: { sqlCode: 'E-1', text: 'table not found' },
@@ -502,6 +489,22 @@ describe('Select Rows operation', () => {
 		});
 	});
 
+	it('leaves the Where values out of the query in the error message', async () => {
+		mockDriver.query.mockRejectedValue(new Error('connection reset'));
+
+		const ctx = makeContext({
+			schema: 'S',
+			table: 'T',
+			where: { conditions: [{ column: 'EMAIL', operator: 'equals', value: 'a@b.c' }] },
+			continueOnFail: true,
+		});
+		const [[item]] = await node.execute.call(ctx);
+
+		expect(item.json).toEqual({
+			error: 'connection reset (query: SELECT * FROM "S"."T" WHERE "EMAIL" = ?)',
+		});
+	});
+
 	it('sets pairedItem on error output when continueOnFail is true', async () => {
 		mockDriver.query.mockRejectedValue(new Error('bad query'));
 
@@ -521,21 +524,6 @@ describe('Select Rows operation', () => {
 		);
 	});
 
-	// ── Error handling — parameterized path ─────────────────────────────────────
-
-	it('throws NodeOperationError when the driver reports status: error (parameterized path)', async () => {
-		mockStatement.execute.mockResolvedValue({
-			status: 'error',
-			exception: { sqlCode: 'E-1', text: 'type mismatch' },
-		});
-
-		await expect(
-			node.execute.call(
-				makeContext({ where: { conditions: [{ column: 'ID', operator: 'equals', value: 1 }] } }),
-			),
-		).rejects.toBeInstanceOf(NodeOperationError);
-	});
-
 	// ── Validation ───────────────────────────────────────────────────────────────
 
 	itValidatesSchemaAndTable({
@@ -552,7 +540,7 @@ describe('Select Rows operation', () => {
 		assertTrimmedSqlExecuted: () =>
 			expect(mockDriver.query).toHaveBeenCalledWith(
 				'SELECT * FROM "MY_SCHEMA"."MY_TABLE"',
-				undefined,
+				SESSION_FORMATS,
 				undefined,
 				'raw',
 			),

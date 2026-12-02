@@ -31,7 +31,7 @@ describe('Select Rows operation', () => {
 			params: {
 				schema: fixture.schema,
 				table: 'SKI_RESORT',
-				where: { conditions: [{ column: 'RESORT_ID', operator: 'equals', value: 1000 }] },
+				where: { conditions: [{ column: 'RESORT_ID', operator: 'equals', value: '1000' }] },
 			},
 		});
 		const [result] = await new Exasol().execute.call(ctx);
@@ -131,8 +131,8 @@ describe('Select Rows operation', () => {
 				combineConditions: 'OR',
 				where: {
 					conditions: [
-						{ column: 'RESORT_ID', operator: 'equals', value: 1000 },
-						{ column: 'RESORT_ID', operator: 'equals', value: 1002 },
+						{ column: 'RESORT_ID', operator: 'equals', value: '1000' },
+						{ column: 'RESORT_ID', operator: 'equals', value: '1002' },
 					],
 				},
 			},
