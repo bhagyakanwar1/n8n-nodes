@@ -41,7 +41,7 @@
 	},
 	"dependencies": {
 		"@exasol/exasol-driver-ts": "^0.9.0",
-		"ws": "^8.21.0"
+		"ws": "^8.23.1"
 	},
 	"devDependencies": {
 		"@n8n/node-cli": "^1.5.0",

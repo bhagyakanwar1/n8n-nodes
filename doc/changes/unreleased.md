@@ -44,6 +44,7 @@ credentials saved with earlier versions, which waited indefinitely.
 ### Compile Dependency Updates
 
 * Updated `@exasol/exasol-driver-ts:^0.4.1` to `^0.9.0`
+* Updated `ws:^8.21.0` to `^8.23.1` to fix CVE GHSA-37g9-w4hg-h9qr
 
 ### Development Dependency Updates
 
