@@ -86,9 +86,22 @@ A successful response confirms that:
 - the credentials are configured correctly
 - the database connection is working
 
+
 ### Alternative: Use an Existing n8n Installation
 
 If you want to test the node in your own n8n installation instead of using `npm run dev`:
+
+If you don't have n8n installed yet:
+
+```bash
+npm install -g n8n
+```
+
+Build the project:
+
+```bash
+npm run build
+```
 
 From the repository root:
 
@@ -119,6 +132,12 @@ http://localhost:5678
 ```
 
 The Exasol node should now be available in the node picker.
+
+Unlike `npm run dev`, changes made to the source code require rebuilding the project:
+
+```bash
+npm run build
+```
 
 ### Next Steps
 
