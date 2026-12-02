@@ -16,10 +16,10 @@ An n8n community node for interacting with Exasol databases.
 ## Table of Contents
 
 - [Installation](#installation)
-- [Compatibility](#compatibility)
 - [Local Development Quick Start](#local-development-quick-start)
-- [Credentials](#credentials)
 - [Operations](#operations)
+- [Credentials](#credentials)
+- [Compatibility](#compatibility)
 - [Example Workflows](#example-workflows)
 - [Resources](#resources)
 - [Version History](#version-history)
@@ -40,12 +40,6 @@ For additional installation and management options, see:
 
 - https://docs.n8n.io/integrations/community-nodes/
 - https://docs.n8n.io/integrations/community-nodes/installation-and-management/
-
-## Compatibility
-
-- Requires `n8n-workflow` `>=2.0.0`.
-- CI tests against Node.js 22, 24, and 26.
-- Depends on @exasol/exasol-driver-ts ^0.9.0
   
 ## Local Development Quick Start
 Use this section if you want to build, test, or contribute to the project locally.
@@ -134,17 +128,6 @@ See the [Developer Guide](doc/developer-guide.md) for:
 - running tests
 - local database testing
 - release process
-
-## Credentials
-
-The Exasol node uses **ExasolApi** credentials. You will need:
-
-- **Host** – Exasol database hostname
-- **Port** – WebSocket port (default: `8563`)
-- **User** – Database username
-- **Password** – Database password
-- **Schema** _(optional)_ – Default schema for queries
-- **Result Row Limit** _(optional)_ – Maximum rows fetched per query (default: `1000`; `0` = no limit)
 
 ## Operations
 ### Database
