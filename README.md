@@ -45,12 +45,11 @@ For additional installation and management options, see:
 Use this section if you want to build, test, or contribute to the project locally.
 
 ### Prerequisites
-- Node.js 22 LTS (recommended)
+- Node.js 24 LTS (recommended)
 - npm
+- Docker (for `npm run dev`)
 - Access to an Exasol database
   
-Node.js 22 LTS is recommended because it matches the current LTS release and avoids build issues that may occur with newer Node.js versions.
-
 ### Step 1: Clone the repository
 ```bash
 git clone https://github.com/exasol/n8n-nodes.git
@@ -65,7 +64,7 @@ npm install
 ```bash
 npm run dev
 ```
-This command starts a local n8n instance with the Exasol node loaded automatically and rebuilds the project when source files change.
+This command starts n8n in a Docker container with the Exasol node loaded automatically and rebuilds the project when source files change.
 
 Open the n8n editor:
 
